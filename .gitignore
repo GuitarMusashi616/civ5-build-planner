@@ -1,0 +1,6 @@
+node_modules/
+dist/
+
+# Extracted from your own Civ 5 install; not ours to redistribute.
+data/
+*.Civ5Save
