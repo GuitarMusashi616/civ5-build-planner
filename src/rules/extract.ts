@@ -5,10 +5,10 @@ import { RULES_FORMAT, type Rules, type RulesCorrection, type RulesRow } from ".
 const TABLES =
   /^(Belief|Beliefs|Build|BuildFeatures|Builds|Building|BuildingClasses|Buildings|Civilization|Civilizations|Defines|Domains|Eras|Feature|Features|GameSpeeds|GameSpeed|GoodyHuts|HandicapInfos|HandicapInfo|HurryInfos|Improvement|Improvements|Leader|Leaders|Policies|Policy|PolicyBranch|PolicyBranchTypes|PostDefines|Process|Processes|Project|Projects|Resource|ResourceClasses|Resources|Route|Routes|SpecialistYields|Specialists|Technologies|Technology|Terrain|Terrains|Trait|Traits|Unit|UnitClasses|UnitCombatInfos|UnitPromotions|Units|Worlds|Yields)(_.*)?$/;
 const SKIPPED_TABLES =
-  /Flavor|AITypes|Approach|CityNames|SpyNames|UniqueNames|Soundscape|Soundtrack|NewEraVO|AIFreeTechs/;
+  /Flavor|AITypes|Approach|SpyNames|UniqueNames|Soundscape|Soundtrack|NewEraVO|AIFreeTechs/;
 const SKIPPED_COLUMNS =
   /^(Civilopedia.*|Strategy|.*Atlas.*|PortraitIndex|.*Audio.*|.*Art(Info|Define|Style|DefineTag).*|.*Image.*|Quote|DawnOf.*|MapImage|IconString)$/;
-const TEXT_COLUMNS = ["Description", "ShortDescription", "Help"];
+const TEXT_COLUMNS = ["Description", "ShortDescription", "Help", "CityName"];
 
 /** Tables that must be present, with a lower bound that catches an unfinished or wrong database. */
 const MINIMUM_ROWS: Record<string, number> = {

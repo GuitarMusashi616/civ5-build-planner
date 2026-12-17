@@ -1,0 +1,68 @@
+import type { PlanFile } from "./plan.ts";
+import type { Save } from "./save/index.ts";
+import type { Snapshot } from "./sim/types.ts";
+import type { World } from "./sim/world.ts";
+
+/** Turn each milestone is reached, in the order it happens. */
+export function milestones(w: World, snaps: readonly Snapshot[]): Map<string, number> {
+  const out = new Map<string, number>();
+  const reach = (label: string, turn: number) => {
+    if (!out.has(label)) out.set(label, turn);
+  };
+  for (const { state } of snaps) {
+    state.cities.forEach((_, n) => reach(`City ${n + 1} founded`, state.turn));
+    const counts = new Map<string, number>();
+    for (const unit of state.units) counts.set(unit.type, (counts.get(unit.type) ?? 0) + 1);
+    for (const [type, count] of counts) {
+      for (const n of [1, 3, 5, 10, 15, 20]) if (count >= n) reach(`${n} × ${w.book.name("Units", type)}`, state.turn);
+    }
+    for (const tech of state.techs) reach(w.book.name("Technologies", tech), state.turn);
+    for (const policy of state.policies) reach(`Policy: ${w.book.name("Policies", policy)}`, state.turn);
+    const people = state.cities.reduce((sum, c) => sum + c.population, 0);
+    for (const n of [5, 10, 20, 30, 40]) if (people >= n) reach(`${n} citizens`, state.turn);
+  }
+  return out;
+}
+
+export interface Check {
+  what: string;
+  planned: string;
+  actual: string;
+  ok: boolean;
+}
+
+/** Compares a newer save of the same game with the plan on that turn. */
+export function checkAgainstSave(w: World, snaps: readonly Snapshot[], save: Save): Check[] {
+  const snap = snaps[save.header.turn];
+  if (!snap) throw new Error(`The save is on turn ${save.header.turn}, beyond the end of this plan. Make the plan longer first.`);
+  const { state } = snap;
+  const place = (i: number) => `(${w.grid.tile(i).x}, ${w.grid.tile(i).y})`;
+  const list = (tiles: number[]) => tiles.map(place).sort().join(" ") || "none";
+  const actualCities = save.map.tiles.flatMap((t, i) => (t.city?.owner === 0 ? [i] : []));
+  const plannedCities = state.cities.map((c) => c.tile);
+  const owned = save.map.tiles.filter((t) => t.owner === 0).length;
+  const plannedOwned = Object.keys(state.owners).length;
+  const improved = save.map.tiles.filter((t) => t.owner === 0 && t.improvement).length;
+  const plannedImproved = Object.entries(state.tiles).filter(([i, t]) => t.improvement && state.owners[Number(i)]).length;
+  const line = (what: string, planned: string | number, actual: string | number): Check => ({
+    what, planned: String(planned), actual: String(actual), ok: String(planned) === String(actual),
+  });
+  const checks = [
+    line("Cities", list(plannedCities), list(actualCities)),
+    line("Tiles owned", plannedOwned, owned),
+    line("Tiles improved", plannedImproved, improved),
+  ];
+  for (const city of state.cities) {
+    if (!actualCities.includes(city.tile)) continue;
+    const worked = save.map.tiles.filter((t) => t.workedBy?.owner === 0 && save.map.tiles[city.tile]!.city?.id === t.workedBy.id).length;
+    if (worked > 0) checks.push(line(`${city.name}: tiles worked`, city.worked.length, worked));
+  }
+  return checks;
+}
+
+/** Adds what you have explored since the plan was made. */
+export function mergeExplored(file: PlanFile, save: Save): PlanFile {
+  const tiles = file.map.tiles.map((tile, i) => (save.map.tiles[i]!.explored && !tile.explored ? { ...tile, explored: true } : tile));
+  return { ...file, map: { ...file.map, tiles } };
+}
+

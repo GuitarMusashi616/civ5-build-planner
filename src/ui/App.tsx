@@ -1,0 +1,218 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { emptyPlan, newId, PLAN_FORMAT, readPlanFile, rushPlan, type PlanFile } from "../plan.ts";
+import { mapTypeNames, RULES_FORMAT, type Rules } from "../rules/index.ts";
+import { parseSave, type Save } from "../save/index.ts";
+import { Rulebook } from "../sim/rulebook.ts";
+import { createWorld } from "../sim/world.ts";
+import { EditorScreen } from "./EditorScreen.tsx";
+import { deletePlan, listPlans, openPlan, savePlan, type StoredPlan } from "./store.ts";
+
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+async function loadRules(): Promise<Rulebook> {
+  const response = await fetch("/rules.json");
+  if (!response.ok || !response.headers.get("Content-Type")?.includes("json")) {
+    throw new Error("The game rules are missing. Run `npm run extract-rules`, then reload this page.");
+  }
+  const rules = (await response.json()) as Rules;
+  if (rules.format !== RULES_FORMAT) throw new Error("The game rules are outdated. Run `npm run extract-rules`, then reload this page.");
+  return new Rulebook(rules);
+}
+
+export function App() {
+  const [book, setBook] = useState<Rulebook | null>(null);
+  const [file, setFile] = useState<PlanFile | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    loadRules().then(setBook, (e) => setError(message(e)));
+  }, []);
+  const close = useCallback(() => setFile(null), []);
+  if (error) return <main className="home"><h1>Civ 5 build planner</h1><p className="error">{error}</p></main>;
+  if (!book) return <main className="home"><p>Loading the game rules…</p></main>;
+  if (file) return <EditorScreen key={file.id} book={book} initial={file} onClose={close} onOpen={setFile} />;
+  return <Home book={book} onOpen={setFile} />;
+}
+
+interface SaveEntry {
+  key: string;
+  name: string;
+  modified: number;
+}
+
+function Home({ book, onOpen }: { book: Rulebook; onOpen: (file: PlanFile) => void }) {
+  const [plans, setPlans] = useState<StoredPlan[]>([]);
+  const [saves, setSaves] = useState<SaveEntry[]>([]);
+  const [save, setSave] = useState<{ name: string; save: Save } | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  useEffect(() => {
+    listPlans().then(setPlans, (e) => setProblem(`Could not read saved plans: ${message(e)}`));
+    fetch("/api/saves")
+      .then((r) => (r.headers.get("Content-Type")?.includes("json") ? r.json() : []))
+      .then((list: SaveEntry[]) => setSaves(list), () => setSaves([])); // Optional: you can always pick a file instead.
+  }, []);
+
+  const read = async (name: string, data: Promise<ArrayBuffer>) => {
+    setProblem(null);
+    try {
+      const bytes = new Uint8Array(await data);
+      if (name.endsWith(".json")) onOpen({ ...readPlanFile(new TextDecoder().decode(bytes)), id: newId("p") });
+      else setSave({ name, save: parseSave(bytes, mapTypeNames(book.rules)) });
+    } catch (e) {
+      setProblem(`${name}: ${message(e)}`);
+    }
+  };
+  const pick = (files: FileList | null) => {
+    const file = files?.[0];
+    if (file) void read(file.name, file.arrayBuffer());
+  };
+
+  return (
+    <main
+      className="home"
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        pick(e.dataTransfer.files);
+      }}
+    >
+      <h1>Civ 5 build planner</h1>
+      {problem && <p className="error">{problem}</p>}
+      {save ? (
+        <NewPlan key={save.name} book={book} {...save} onOpen={onOpen} onCancel={() => setSave(null)} />
+      ) : (
+        <>
+          {plans.length > 0 && (
+            <section>
+              <h2>Your plans</h2>
+              <ul className="cards">
+                {plans.map((p) => (
+                  <li key={p.id}>
+                    <button
+                      className="card"
+                      onClick={() => {
+                        try {
+                          onOpen(openPlan(p));
+                        } catch (e) {
+                          setProblem(`${p.name}: ${message(e)}`);
+                        }
+                      }}
+                    >
+                      <strong>{p.name}</strong>
+                      <span>{new Date(p.modified).toLocaleString()}</span>
+                    </button>
+                    <button
+                      className="quiet"
+                      aria-label={`Delete ${p.name}`}
+                      onClick={() => {
+                        if (!confirm(`Delete the plan "${p.name}"? This cannot be undone.`)) return;
+                        deletePlan(p.id).then(() => setPlans((all) => all.filter((x) => x.id !== p.id)), (e) => setProblem(message(e)));
+                      }}
+                    >
+                      ✕
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          <section>
+            <h2>New plan from a save</h2>
+            <p>
+              Start a game, then choose the autosave from turn 0 (named “AutoSave_Initial”). Files stay on this computer.
+            </p>
+            <label className="file">
+              Choose a save or plan file… <input type="file" accept=".Civ5Save,.json" onChange={(e) => pick(e.target.files)} />
+            </label>
+            {saves.length > 0 && (
+              <ul className="cards">
+                {saves.map((s) => (
+                  <li key={s.key}>
+                    <button
+                      className="card"
+                      onClick={() =>
+                        void read(
+                          s.name,
+                          fetch(`/api/saves/${encodeURIComponent(s.key)}`).then((r) => {
+                            if (!r.ok) throw new Error("The save could not be read.");
+                            return r.arrayBuffer();
+                          }),
+                        )
+                      }
+                    >
+                      <strong>{s.name}{/Initial_0000/.test(s.name) && <em className="tag">start of a game</em>}</strong>
+                      <span>{new Date(s.modified).toLocaleString()}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </>
+      )}
+    </main>
+  );
+}
+
+function NewPlan(props: { book: Rulebook; name: string; save: Save; onOpen: (file: PlanFile) => void; onCancel: () => void }) {
+  const { book, save } = props;
+  const { header } = save;
+  const [civ, setCiv] = useState(header.civilization);
+  const [reveal, setReveal] = useState(false);
+  const civs = useMemo(
+    () =>
+      book
+        .table("Civilizations")
+        .filter((row) => row.Playable === 1)
+        .map((row) => ({ type: String(row.Type), name: book.rules.text[String(row.ShortDescription)] ?? String(row.Type) }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [book],
+  );
+  const create = (example: boolean) => {
+    const map = reveal ? { ...save.map, tiles: save.map.tiles.map((t) => ({ ...t, explored: true })) } : save.map;
+    const changed = { ...header, civilization: civ };
+    const w = createWorld(book, changed, map);
+    const file: PlanFile = {
+      format: PLAN_FORMAT,
+      id: newId("p"),
+      name: `${civs.find((c) => c.type === civ)?.name ?? "New"} ${example ? "rush" : "plan"}`,
+      turns: 120,
+      header: changed,
+      map,
+      plan: example ? rushPlan(w, (i) => map.tiles[i]!.explored) : emptyPlan(w),
+      ticked: [],
+    };
+    void savePlan(file).catch((e) => alert(`The plan could not be stored in this browser: ${message(e)}`));
+    props.onOpen(file);
+  };
+  return (
+    <section>
+      <h2>{props.name}</h2>
+      <p>
+        {[book.name("Civilizations", header.civilization), book.name("HandicapInfos", header.handicap), book.name("GameSpeeds", header.gameSpeed), book.name("Worlds", header.worldSize)].join(" · ")}
+        {" · "}turn {header.turn}
+      </p>
+      {header.turn > 0 && (
+        <p className="notice">
+          This save is from turn {header.turn}. The plan still starts at turn 0 from your first city, because the planner cannot continue from the middle of a game yet.
+        </p>
+      )}
+      <label className="row">
+        Play as{" "}
+        <select value={civ} onChange={(e) => setCiv(e.target.value)}>
+          {civs.map((c) => (
+            <option key={c.type} value={c.type}>{c.name}</option>
+          ))}
+        </select>
+      </label>
+      <label className="row">
+        <input type="checkbox" checked={reveal} onChange={(e) => setReveal(e.target.checked)} /> Show the whole map, including what you have not explored
+      </label>
+      <div className="row">
+        <button className="primary" onClick={() => create(false)}>Start empty</button>
+        <button onClick={() => create(true)}>Start from an example rush</button>
+        <button className="quiet" onClick={props.onCancel}>Back</button>
+      </div>
+    </section>
+  );
+}

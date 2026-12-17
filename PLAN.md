@@ -113,6 +113,14 @@ over turns 0–30.
 
 ## 4. Build order
 
+**Status 2026-12-16: walking skeleton.** A thin version of steps 2, 4 and 5 runs end to end. Still open:
+
+- Step 3 has not happened. Only tile yields are checked against saves (198 of 204 unimproved tiles match).
+- Step 5's re-sync compares cities, owned tiles and improvements with a newer save, and adds explored
+  tiles. It does not re-plan from that position yet.
+- Step 6 is only the labelling of ignored building, policy and trait effects. The Checklist tab lists the
+  larger gaps: roads, trade routes, religion, Great People, ships, combat, unit stacking.
+
 Each step ends with something checkable.
 
 **Step 1: Real data in.** Rules extractor, and a save parser that follows `CvPlot::write`.
