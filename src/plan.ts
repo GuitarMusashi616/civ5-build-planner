@@ -1,9 +1,9 @@
 import type { GameMap, SaveHeader } from "./save/index.ts";
 import { FOOD, num, PRODUCTION } from "./sim/rulebook.ts";
-import { findPath } from "./sim/movement.ts";
+import { findPath, mover } from "./sim/movement.ts";
 import { initialState } from "./sim/simulate.ts";
 import { feature, freshWater, impassable, tileYield, visibleResource } from "./sim/tiles.ts";
-import type { Plan, QueueItem, Site, State } from "./sim/types.ts";
+import type { ForeignCity, Plan, QueueItem, Site, State } from "./sim/types.ts";
 import type { World } from "./sim/world.ts";
 
 export const PLAN_FORMAT = 1;
@@ -42,6 +42,13 @@ export function newSite(w: World, sites: readonly Site[], tile: number): Site {
   return { id: newId("c"), name: cityName(w, sites), x, y, queue: [], focus: "balanced", locked: [] };
 }
 
+/** Another player's city, with typical numbers for an early game until you enter the real ones. */
+export function newForeignCity({ x, y }: { x: number; y: number }, count: number): ForeignCity {
+  return {
+    id: newId("f"), name: `Foreign city ${count + 1}`, x, y, kind: "civ", population: 4, gold: 4, resources: 1, techsAhead: 2, techs: 12, buildings: [], garrison: null, otherReligion: false,
+  };
+}
+
 export function emptyPlan(w: World): Plan {
   return {
     research: [],
@@ -52,12 +59,27 @@ export function emptyPlan(w: World): Plan {
     autoWorkers: true,
     army: null,
     happenings: [],
+    ...noExtras(),
   };
 }
+
+/** Everything that plans made with the first version of the planner do not have. */
+const noExtras = () => ({
+  roads: [],
+  assault: null,
+  foreign: [],
+  trade: [],
+  religion: { beliefs: {}, rivalPantheons: 0 },
+  people: [],
+  freePeople: [],
+  missions: [],
+  promotions: {},
+});
 
 /** Good city tiles near the start, best first, judged by the yields around them. */
 export function suggestSites(w: World, count: number, known: (tile: number) => boolean): number[] {
   const state = initialState(w);
+  const settler = mover(w, state, String(w.units.get("UNITCLASS_SETTLER")!.Type));
   const score = (center: number) =>
     w.grid.within(center, 3).reduce((sum, i) => {
       if (!known(i)) return sum;
@@ -68,7 +90,7 @@ export function suggestSites(w: World, count: number, known: (tile: number) => b
     }, freshWater(w, center) ? 15 : 0);
   const candidates = w.grid
     .within(w.start, 10)
-    .filter((i) => known(i) && w.grid.tile(i).plot !== "water" && !impassable(w, i) && w.grid.distance(i, w.start) > 3 && findPath(w, state, w.start, i, 2))
+    .filter((i) => known(i) && w.grid.tile(i).plot !== "water" && !impassable(w, i) && w.grid.distance(i, w.start) > 3 && findPath(w, state, settler, w.start, i))
     .map((tile) => ({ tile, score: score(tile) - w.grid.distance(tile, w.start) * 4 }))
     .sort((a, b) => b.score - a.score);
   const chosen: number[] = [];
@@ -92,9 +114,22 @@ export function rushPlan(w: World, known: (tile: number) => boolean): Plan {
   const army = () => [unit("SWORDSMAN"), unit("CATAPULT"), unit("SWORDSMAN"), unit("CATAPULT"), unit("SWORDSMAN", true)];
   plan.sites[0]!.queue = [unit("SCOUT"), building("MONUMENT"), unit("SETTLER"), unit("WORKER"), building("GRANARY"), building("LIBRARY"), ...army()];
   for (const site of plan.sites.slice(1)) site.queue = [building("MONUMENT"), building("LIBRARY"), ...army()];
-  plan.research = ["TECH_POTTERY", "TECH_WRITING", "TECH_MINING", "TECH_BRONZE_WORKING", "TECH_IRON_WORKING", "TECH_MATHEMATICS", "TECH_CONSTRUCTION", "TECH_PHILOSOPHY"];
+  plan.research = ["TECH_POTTERY", "TECH_WRITING", "TECH_MINING", ...luxuryTechs(w, plan.sites, known), "TECH_BRONZE_WORKING", "TECH_IRON_WORKING", "TECH_MATHEMATICS", "TECH_CONSTRUCTION", "TECH_PHILOSOPHY"];
   plan.policies = ["POLICY_LIBERTY", "POLICY_REPUBLIC", "POLICY_COLLECTIVE_RULE", "POLICY_CITIZENSHIP", "POLICY_REPRESENTATION", "POLICY_MERITOCRACY"];
   return plan;
+}
+
+/** What workers need to know to improve the luxuries around these cities. Without those luxuries people soon become unhappy. */
+function luxuryTechs(w: World, sites: readonly Site[], known: (tile: number) => boolean): string[] {
+  const techs = new Set<string>();
+  for (const i of sites.flatMap((s) => w.grid.within(w.grid.index(s.x, s.y), 2))) {
+    const { resource, plot } = w.grid.tile(i);
+    if (!known(i) || !resource || plot === "water" || num(w.book.find("Resources", resource), "Happiness") <= 0) continue;
+    const improvement = w.book.rows("Improvement_ResourceTypes", "ResourceType", resource).find((r) => num(r, "ResourceTrade") === 1 && w.book.get("Improvements", String(r.ImprovementType)).CreatedByGreatPerson !== 1);
+    const build = improvement && w.book.table("Builds").find((b) => b.ImprovementType === improvement.ImprovementType);
+    if (typeof build?.PrereqTech === "string") techs.add(build.PrereqTech);
+  }
+  return [...techs];
 }
 
 /** Terrain, feature and visible resource in words, e.g. "hills, Plains, Forest, Iron". */
@@ -125,5 +160,5 @@ export function readPlanFile(text: string): PlanFile {
     throw new Error("This plan file is damaged: parts of it are missing.");
   }
   if (file.map!.tiles.length !== file.map!.width * file.map!.height) throw new Error("This plan file is damaged: its map is incomplete.");
-  return file as PlanFile;
+  return { ...(file as PlanFile), plan: { ...noExtras(), ...plan } };
 }

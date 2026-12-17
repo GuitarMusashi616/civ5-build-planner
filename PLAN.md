@@ -51,8 +51,8 @@ they were not in the original request.
 
 ## 3. Design
 
-**A local web app**: TypeScript, React, canvas hex map. It runs in the browser on this PC and
-needs no server. Saves are never uploaded.
+**A web app**: TypeScript, React, canvas hex map. It is a set of static files, so it runs from GitHub
+Pages or from this PC. Saves and game files are read in the browser and never uploaded.
 
 ```
 Civ5 install ──extract script──▶ rules.json ─┐
@@ -61,15 +61,16 @@ your queues ───────────────────▶ plan.js
 ```
 
 - **Simulator**: a pure function, `step(state, orders, rules) → next state + events`. No UI code,
-  so it can be tested alone. Every turn is kept, which makes scrubbing instant. Editing turn 30
-  only re-runs turn 30 onward.
+  so it can be tested alone. Every turn is kept, which makes scrubbing instant. Each edit re-runs the
+  whole plan, about 0.3 seconds for 250 turns with four cities.
 - **Orders refer to things that do not exist yet.** "Settler #2 from Rome" and "City at (31,18)"
   have permanent IDs, so reordering an earlier queue moves their dates without losing their orders.
 - **Orders are never silently dropped.** If a change makes an item impossible on its turn, it
   stays in the queue marked *blocked*, with the reason. You choose: wait, or build something else meanwhile.
 - **Plans are small files** holding only your decisions plus the start state, so they are easy to
   save, duplicate and compare.
-- **Game data stays out of the repo.** It is extracted from your own install and git-ignored.
+- **Game data stays out of the repo and the public site.** Each player's own install supplies it: by
+  script on this PC, or by picking two database files in the browser.
 
 ### 3a. Where the rules come from
 
@@ -86,7 +87,55 @@ Formulas are where Unciv is unsafe for this tool. Example: Firaxis raises tech c
 city, including the first and puppets. Unciv skips the first city and puppets. On a Small map that
 makes every Unciv tech about 5% too cheap, which is enough to shift a turn.
 
-Functions to port first: `CvPlayer::getGrowthThreshold`, `CvPlayer::getProductionNeeded`,
+### 3b. Rule: check every mechanic against those two repos
+
+**No mechanic goes in from memory or from a wiki.** For each one, in this order:
+
+1. Find the function in the Firaxis DLL source (commit `84de31b`, folder `CvGameCoreDLL_Expansion2`).
+   Note the order of steps and where it rounds.
+2. Take every number from the player's database, not from the source.
+3. Compare with Unciv (`core/src/com/unciv/logic`, read at commit `bf3fe83`) as a second opinion.
+4. Where they differ, the DLL and database win. Write the difference in the table below.
+5. Add a test, and list anything left out under "Known simplifications".
+
+| Mechanic | Firaxis source | Our file (`src/sim/`) | Unciv |
+|---|---|---|---|
+| Tile yields | `CvPlot::calculateYield` | `rulebook.ts`, `tiles.ts` | Not compared. Checked against 17 saves instead |
+| Growth, settlers | `CvPlayer::getGrowthThreshold`, `CvCity::doGrowth`, `foodDifferenceTimes100`, `GetFoodProduction` | `empire.ts` | Agrees on growth |
+| Production, buying | `CvCity::doProduction`, `canContinueProduction`, `getProductionDifferenceTimes100`, `GetPurchaseCost`, `Purchase` | `empire.ts` | Not compared |
+| Citizens, specialists | `CvCityCitizens::GetPlotValue`, `GetSpecialistValue`, `DoSpecialists` | `people.ts`, `empire.ts` | Not compared |
+| Science, tech cost | `CvPlayer::GetScienceTimes100`, `CvPlayerTechs::GetResearchCost` | `empire.ts` | Differs: skips the first city and puppets |
+| Culture, policy cost | `CvPlayer::GetTotalJONSCulturePerTurn`, `CvPlayerPolicies::GetNextPolicyCost` | `empire.ts` | Agrees |
+| Happiness, golden ages | `CvPlayer` happiness functions, `GetGoldenAgeProgressThreshold` | `empire.ts` | Agrees on golden ages |
+| Unit upkeep | `CvTreasury::CalculateUnitCost` | `empire.ts` | Not compared |
+| Movement, one unit per tile | `CvAStar`, `CvUnitMovement` | `movement.ts` | Not compared |
+| Roads, city connections | `CvTreasury`, `CvPlot` movement costs | `roads.ts`, `workers.ts` | Not compared |
+| Trade routes | `CvTradeClasses` | `trade.ts`, `caravans.ts` | None: Unciv has no BNW trade routes |
+| Religion | `CvCityReligions::GetReligiousMajority`, `DoPopulationChange`, `CvGameReligions::FoundReligion`, `CvCity::UpdateReligion` | `religion.ts`, `missions.ts` | Agrees on pantheon and prophet cost and follower split. Differs on majority ties |
+| Great People | `CvCityCitizens::GetSpecialistUpgradeThreshold`, `CvPlayer::greatGeneralThreshold`, `DoGreatPersonExpended` | `greatpeople.ts`, `people.ts` | Differs: doubles the threshold (100, 200, 400) where the game adds (100, 200, 300). General thresholds differ too |
+| Combat | `CvUnitCombat`, `CvUnit::getCombatDamage`, `GetRangeCombatDamage`, `GetGenericMaxStrengthModifier`, `healRate` | `combat.ts`, `war.ts` | Agrees on the damage curve, wounds, flanking, river, landing, city strength and XP. Differs on fortifying |
+| City strength and capture | `CvCity::getStrengthValue`, `rangeCombatDamage`, `CvPlayer::acquireCity` | `combat.ts`, `war.ts` | Agrees on strength |
+| Civ abilities | `CvPlayerTraits`, `CvTeam` era change | `game.ts` and others | Not compared |
+
+"Agrees" means the two sources were read side by side. It does not mean our turn numbers were checked
+against a real game: that is step 3.
+
+### 3c. Known simplifications
+
+- **Rivals**: enemy units in the field, zone of control, barbarians and ruins are not simulated. Foreign
+  cities use typical numbers until you enter the real ones. Rivals are assumed not to take your wonders.
+- **Battles** use average damage; the real game rolls within a range. A Great Prophet appears on the
+  most likely turn.
+- **Left out**: tourism and theming, diplomacy and city-state friendship, espionage, World Congress,
+  Wealth and Research processes, aircraft, archaeology, unit upgrades, units disbanding in debt.
+- **Captured cities** choose their own builds.
+- **Abilities**: Morocco's income from incoming routes, Indonesia's extra luxuries and Spain's natural
+  wonder bonuses are missing.
+
+`src/sim/coverage.ts` lists the building, policy, belief and ability effects that are ignored. The
+planner shows them on the item, and a test compares the list with the simulator's code.
+
+Functions ported first: `CvPlayer::getGrowthThreshold`, `CvPlayer::getProductionNeeded`,
 `CvCity::doGrowth`, `CvCity::foodDifferenceTimes100`, `CvCity::GetFoodProduction` (settlers),
 `CvPlayerTechs::GetResearchCost`, `CvPlayerPolicies::GetNextPolicyCost`,
 `CvCityCitizens::GetPlotValue`. The game rounds down with whole numbers after each step, so the
@@ -98,11 +147,11 @@ as a reference too.
 
 ### What it cannot predict
 
-AI behaviour, barbarians, combat, goody huts, city-states and losing a wonder race. Instead:
+AI behaviour, barbarians, exact battle rolls, goody huts, city-states and losing a wonder race. Instead:
 
 - **Manual events**: "T12: +20 culture from a ruin", "T30: worker captured".
 - **Re-sync**: load a later autosave to replace the prediction with reality, and re-plan from there.
-- **March targets** are markers you place. The tool gives arrival turns, not battle results.
+- **Enemy cities** are markers you place. The tool gives arrival turns and the average result of a siege.
 
 ### Spoilers
 
@@ -113,13 +162,15 @@ over turns 0–30.
 
 ## 4. Build order
 
-**Status 2026-12-16: walking skeleton.** A thin version of steps 2, 4 and 5 runs end to end. Still open:
+**Status 2026-12-16.** Steps 1, 2, 4 and 5 run end to end, and most of step 6: roads, trade routes,
+religion, Great People, specialists, ships and combat, with one military and one civilian unit per tile.
+Still open:
 
-- Step 3 has not happened. Only tile yields are checked against saves (198 of 204 unimproved tiles match).
+- **Step 3 has not happened.** Only tile yields are checked against saves (198 of 204 unimproved tiles
+  match; Granary and Stone Works bonuses explain the other 6). Turn numbers are untested.
 - Step 5's re-sync compares cities, owned tiles and improvements with a newer save, and adds explored
-  tiles. It does not re-plan from that position yet.
-- Step 6 is only the labelling of ignored building, policy and trait effects. The Checklist tab lists the
-  larger gaps: roads, trade routes, religion, Great People, ships, combat, unit stacking.
+  tiles and foreign cities. It does not re-plan from that position yet.
+- Step 6 still lacks the items in section 3c.
 
 Each step ends with something checkable.
 
@@ -161,7 +212,7 @@ database, but Quick is tested first because all 17 saves use it.
 
 1. **One short test game** for Step 3: about 60 turns as Rome on Quick, noting when techs, builds
    and growth happen and keeping the autosaves. Existing saves help, but do not record your choices.
-2. **Any objection to these defaults**: local web app, unexplored map hidden, Rome first.
+2. **Any objection to these defaults**: web app, unexplored map hidden, Rome first.
 
 ## Appendix: save format notes
 

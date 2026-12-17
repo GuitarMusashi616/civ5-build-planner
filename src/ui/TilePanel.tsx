@@ -1,22 +1,25 @@
 import { useMemo } from "react";
-import { describeTile, newId, newSite } from "../plan.ts";
+import { describeTile, newForeignCity, newId, newSite } from "../plan.ts";
+import { USES } from "../sim/greatpeople.ts";
 import { impassable, tileYield } from "../sim/tiles.ts";
 import { buildBlocker, buildName, buildsFor } from "../sim/workers.ts";
 import { useEditor } from "./context.ts";
+import { personName } from "./PeoplePanel.tsx";
 import { useUnitLabel } from "./UnitsPanel.tsx";
 
 const YIELD_NAMES = ["food", "production", "gold", "science", "culture", "faith"];
 
 /** What is on a tile, and everything you can plan there. */
 export function TilePanel({ tile }: { tile: number }) {
-  const { w, plan, edit, snap, turn, selectTile, selectSite, unit: unitId, selectUnit, site: siteId } = useEditor();
+  const { w, plan, edit, snap, turn, selectTile, selectSite, openTab, unit: unitId, selectUnit, site: siteId } = useEditor();
   const label = useUnitLabel();
+  const foreign = plan.foreign.find((f) => w.grid.index(f.x, f.y) === tile);
   const { state } = snap;
   const { x, y, plot } = w.grid.tile(tile);
   const land = plot !== "water" && !impassable(w, tile);
   const change = state.tiles[tile];
   const here = plan.sites.find((s) => w.grid.index(s.x, s.y) === tile);
-  const near = plan.sites.find((s) => s !== here && w.grid.distance(w.grid.index(s.x, s.y), tile) <= w.book.define("MIN_CITY_RANGE"));
+  const near = [...plan.sites, ...plan.foreign].find((s) => s !== here && s !== foreign && w.grid.distance(w.grid.index(s.x, s.y), tile) <= w.book.define("MIN_CITY_RANGE"));
   const unit = state.units.find((u) => u.id === unitId);
   const units = state.units.filter((u) => u.tile === tile);
   const capital = plan.sites[0];
@@ -26,13 +29,22 @@ export function TilePanel({ tile }: { tile: number }) {
   const key = `${x},${y}`;
 
   const jobs = useMemo(() => {
-    const worker = w.units.get("UNITCLASS_WORKER");
-    if (!worker || !land) return [];
+    const worker = w.units.get(land ? "UNITCLASS_WORKER" : "UNITCLASS_WORKBOAT");
+    if (!worker || impassable(w, tile)) return [];
     // Offer what becomes possible later too, so judge it with every technology known and the tile owned.
     const later = { ...state, techs: w.book.table("Technologies").map((t) => String(t.Type)), owners: { ...state.owners, [tile]: "x" } };
     return buildsFor(w, String(worker.Type)).filter((b) => {
       const row = w.book.get("Builds", b);
       return (row.ImprovementType || String(b).startsWith("BUILD_REMOVE")) && row.RemoveRoute !== 1 && !buildBlocker(w, later, tile, b);
+    });
+  }, [w, state, tile, land]);
+
+  const people = useMemo(() => {
+    if (!land) return [];
+    const later = { ...state, techs: w.book.table("Technologies").map((t) => String(t.Type)), owners: { ...state.owners, [tile]: "x" } };
+    return Object.keys(USES).flatMap((cls) => {
+      const build = USES[cls]!.includes("improve") ? buildsFor(w, String(w.units.get(cls)?.Type))[0] : undefined;
+      return build && !buildBlocker(w, later, tile, build) ? [{ cls, build }] : [];
     });
   }, [w, state, tile, land]);
 
@@ -44,6 +56,7 @@ export function TilePanel({ tile }: { tile: number }) {
       </div>
       <div className="muted">
         {yields.join(", ") || "No yields"}
+        {change?.route ? ` · ${w.book.name("Routes", change.route)}` : ""}
         {change?.improvement ? ` · ${w.book.name("Improvements", change.improvement)}` : ""}
         {w.grid.onRiver(tile) ? " · river" : ""}
         {w.grid.distance(tile, w.start) > 0 ? ` · ${w.grid.distance(tile, w.start)} tiles from your start` : ""}
@@ -56,8 +69,9 @@ export function TilePanel({ tile }: { tile: number }) {
         </div>
       )}
       <div className="row">
+        {foreign && <button className="primary" onClick={() => openTab("rivals")}>Open {foreign.name}</button>}
         {here && <button className="primary" onClick={() => selectSite(here.id)}>Open {here.name}</button>}
-        {!here && land && (
+        {!here && !foreign && land && (
           <button
             className="primary"
             disabled={!!near}
@@ -71,10 +85,13 @@ export function TilePanel({ tile }: { tile: number }) {
             {near ? `Too close to ${near.name} for a city` : "Plan a city here"}
           </button>
         )}
-        {!here && land && capital && (
+        {!here && !foreign && land && !near && (
+          <button onClick={() => { edit((p) => { p.foreign.push(newForeignCity({ x, y }, p.foreign.length)); }); openTab("rivals"); }}>Another player’s city is here</button>
+        )}
+        {!here && !foreign && land && capital && (
           <button onClick={() => edit((p) => { p.sites[0]!.x = x; p.sites[0]!.y = y; p.sites[0]!.locked = []; })}>Move capital here</button>
         )}
-        {land && unit && unit.tile !== tile && (
+        {unit && unit.tile !== tile && !impassable(w, tile) && (
           <button onClick={() => edit((p) => { p.unitOrders[unit.id] = { kind: "move", x, y, leave: turn }; })}>Send {label(unit)} here (turn {turn})</button>
         )}
         {land && <button onClick={() => edit((p) => { p.army = { x, y, leave: p.army?.leave ?? turn }; })}>Gather the army here</button>}
@@ -90,9 +107,35 @@ export function TilePanel({ tile }: { tile: number }) {
           </button>
         )}
       </div>
-      {jobs.length > 0 && !here && (
+      {people.length > 0 && !here && !foreign && (
         <div className="row">
-          <span className="muted">Worker:</span>
+          <span className="muted">Great People:</span>
+          {people.map(({ cls, build }) => {
+            const planned = plan.people.some((o) => o.person === cls && o.use === "improve" && o.x === x && o.y === y);
+            return (
+              <button
+                key={cls}
+                aria-pressed={planned}
+                title={`Uses up a ${personName(w, cls)}`}
+                onClick={() => edit((p) => {
+                  if (planned) p.people = p.people.filter((o) => !(o.person === cls && o.use === "improve" && o.x === x && o.y === y));
+                  else {
+                    // Fill an order that still waits for a tile before adding a new one.
+                    const open = p.people.find((o) => o.person === cls && o.use === "improve" && o.x === undefined);
+                    if (open) Object.assign(open, { x, y });
+                    else p.people.push({ id: newId("g"), person: cls, use: "improve", x, y });
+                  }
+                })}
+              >
+                {buildName(w, build)}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {jobs.length > 0 && !here && !foreign && (
+        <div className="row">
+          <span className="muted">{land ? "Worker:" : "Work Boat:"}</span>
           {jobs.map((build) => {
             const queued = plan.workerJobs.some((j) => j.x === x && j.y === y && j.build === build);
             return (

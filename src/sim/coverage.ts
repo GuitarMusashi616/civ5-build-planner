@@ -1,31 +1,70 @@
-import type { RulesRow } from "../rules/index.ts";
 import type { World } from "./world.ts";
 
-// Columns the simulator uses, or that only describe the entry.
-const KNOWN: Record<"Buildings" | "Policies" | "Traits", RegExp> = {
-  Buildings:
-    /^(ID|Type|Description|ShortDescription|Help|BuildingClass|Cost|GoldMaintenance|PrereqTech|PolicyBranchType|Water|River|FreshWater|Hill|Flat|NearbyMountainRequired|FoodKept|Happiness|UnmoddedHappiness|CultureRateModifier|PlotCultureCostModifier|WonderProductionModifier|BuildingProductionModifier|MilitaryProductionModifier|NumCityCostMod|HurryCostModifier|.*Flavor.*|IconIndex|Never(Capture)|Conquest.*|MinAreaSize|Art.*|Display.*|WonderSplash.*|AdvancedStartCost|.*Artifact.*|Capital|UnlockedBy.*|IsDummy|CitiesPrereq|LevelPrereq|XBuiltTriggersIdeologyChoice)$/,
-  Policies:
-    /^(ID|Type|Description|ShortDescription|Help|PolicyBranchType|CultureCost|Grid.*|Icon.*|Portrait.*|IncludesOneShotFreeUnits|OneShot|Level|PlotCulture.*|CapitalGrowthMod|CityGrowthMod|CapitalUnhappinessMod|HappinessPerXPopulation|NumCitiesFree.*|CulturePerCity|BuildingProductionModifier|WonderProductionModifier|CapitalSettlerProductionModifier|SettlerProductionModifier|WorkerSpeedModifier|GoldenAgeTurns|NumCitiesPolicyCostDiscount|PolicyCostModifier|UnhappinessMod|CityCountUnhappinessMod|ExtraHappiness|ExtraHappinessPerCity|ExtraHappinessPerLuxury|BaseFreeUnits|UnitGoldMaintenanceMod|BuildingGoldMaintenanceMod|UnitPurchaseCostModifier|BuildingPurchaseCostModifier|MilitaryProductionModifier)$/,
-  Traits:
-    /^(ID|Type|Description|ShortDescription|Help|CityUnhappinessModifier|PopulationUnhappinessModifier|CityCultureBonus|PlotCultureCostModifier|PolicyCostModifier|WonderProductionModifier|CapitalBuildingModifier|WorkerSpeedModifier)$/,
+export type Described = "Buildings" | "Policies" | "Traits" | "Beliefs" | "UnitPromotions";
+
+/**
+ * Effects in the game's data that the simulator does not calculate. Both numeric columns and extra tables
+ * are listed. A test compares this list with what the simulator reads, so it cannot go stale unnoticed.
+ */
+export const IGNORED: Record<Described, string[]> = {
+  Buildings: [
+    "TechEnhancedTourism", "LandmarksTourismPercent", "GreatWorksTourismModifier", "PlotBuyCostModifier", "GlobalPlotBuyCostModifier", "ExtraLuxuries",
+    "TradeRouteRecipientBonus", "SpaceProductionModifier", "GlobalSpaceProductionModifier", "BorderObstacle", "ExtraLeagueVotes",
+    "UnitUpgradeCostMod", "NukeModifier", "EspionageModifier", "GlobalEspionageModifier", "ExtraSpies", "SpyRankChange", "InstantSpyRankChange",
+    "AffectSpiesNow", "NullifyInfluenceModifier", "Airlift", "AirModifier",
+    "Building_DomainFreeExperiencePerGreatWork", "Building_ThemingBonuses",
+  ],
+  Policies: [
+    "GarrisonedCityRangeStrikeModifier", "CultureFromBarbarianKills", "BarbarianCombatBonus", "AlwaysSeeBarbCamps", "UnitUpgradeCostMod", "SecondReligionPantheon",
+    "MinorFriendshipDecayMod", "MinorGoldFriendshipMod", "MinorFriendshipMinimum", "MinorScienceAllies", "MinorResourceBonus", "MinorGreatPeopleAllies", "GoldFromKills",
+    "SharedReligionTourismModifier", "TradeRouteTourismModifier", "OpenBordersTourismModifier", "ThemingBonusMultiplier", "RiggingElectionModifier", "SharedIdeologyTradeGoldChange",
+    "MilitaryUnitGiftExtraInfluence", "ProtectedMinorPerTurnInfluence", "EnablesSSPartPurchase", "EnablesSSPartHurry", "CatchSpiesModifier", "SharedIdeologyTourismModifier",
+    "LessHappyTourismModifier", "CityStateUnitFrequencyModifier", "StealTechFasterModifier", "CommonFoeTourismModifier", "AfraidMinorPerTurnInfluence", "MinorBullyScoreModifier",
+    "Policy_BuildingClassTourismModifiers", "Policy_TourismOnUnitCreation",
+  ],
+  Traits: [
+    "ExtraSpies", "CityStateBonusModifier", "CityStateFriendshipModifier", "LandBarbarianConversionPercent", "PlotBuyCostModifier", "CultureFromKills", "CapitalThemingBonusModifier",
+    "NaturalWonderFirstFinderGold", "NaturalWonderSubsequentFinderGold", "NaturalWonderHappinessModifier", "NearbyImprovementCombatBonus", "NearbyImprovementBonusRange",
+    "GreatPersonGiftInfluence", "DOFGreatPersonModifier", "AbleToAnnexCityStates", "CrossesMountainsAfterGreatGeneral", "LuxuryHappinessRetention", "CombatBonusVsLargerCiv",
+    "GoldenAgeTourismModifier", "UniqueLuxuryCities", "UniqueLuxuryQuantity", "Trait_YieldChangesIncomingTradeRoute",
+  ],
+  Beliefs: [
+    "FaithFromKills", "CityRangeStrikeModifier", "CombatModifierFriendlyCities", "FriendlyCityStateSpreadModifier", "CityStateMinimumInfluence", "CityStateInfluenceModifier",
+    "ConvertsBarbarians", "FaithBuildingTourism", "SpyPressure", "InquisitorPressureRetention", "Belief_BuildingClassTourism",
+  ],
+  UnitPromotions: [
+    "InstaHeal", "VisibilityChange", "EnemyHealChange", "RangeAttackIgnoreLOS", "InterceptionCombatModifier", "AirSweepCombatModifier", "NumInterceptionChange",
+    "InterceptionDefenseDamageModifier", "ExtraWithdrawal", "CityAttackPlunderModifier", "CargoChange", "FriendlyLandsAttackModifier", "InterceptChanceChange",
+    "EvasionChange", "HoveringUnit", "CanMoveImpassable", "FlatMovementCost", "DropRange", "FreePillageMoves", "HPHealedIfDestroyEnemy", "ExperiencePercent",
+    "NearbyEnemyCombatMod", "CapitalDefenseModifier", "GreatGeneralReceivesMovement", "GreatGeneralCombatModifier", "CaptureDefeatedEnemy", "TradeMissionInfluenceModifier",
+    "HeavyCharge", "GoldenAgeValueFromKills", "HasPostCombatPromotions", "EnemyDamageChance", "IgnoreZOC",
+  ],
 };
 
-const KNOWN_TABLES =
-  /^(Building_(YieldChanges|YieldChangesPerPop|YieldModifiers|ClassesNeededInCity|PrereqBuildingClasses|LocalResourceOrs|ResourceQuantityRequirements|LakePlotYieldChanges|SeaPlotYieldChanges|SeaResourceYieldChanges|RiverPlotYieldChanges|FeatureYieldChanges|TerrainYieldChanges|ResourceYieldChanges|UnitCombatProductionModifiers|DomainProductionModifiers)|Policy_(BuildingClassCultureChanges|BuildingClassHappiness|BuildingClassProductionModifiers|BuildingClassYieldChanges|BuildingClassYieldModifiers|CapitalYieldChanges|CapitalYieldModifiers|CapitalYieldPerPopChanges|CityYieldChanges|FreeUnitClasses|ImprovementYieldChanges|PrereqPolicies|UnitCombatProductionModifiers))$/;
+/** Columns that carry no effect of their own, or belong to an effect listed above. */
+export const DESCRIPTIVE: Record<Described, RegExp> = {
+  Buildings: /^(MinAreaSize|DisplayPosition|CityWall|NukeImmune|XBuiltTriggersIdeologyChoice|Espionage|Capital|AllowsRangeStrike)$/,
+  Policies: /^(CultureCost|Grid[XY]|IncludesOneShotFreeUnits|OneShot|Level)$/,
+  Traits: /^(Max(Global|Team|Player)BuildingProductionModifier|UniqueLuxuryRequiresNewArea|Trait_ExtraYieldThresholds|Trait_YieldChanges)$/,
+  Beliefs: /^(MaxDistance)$/,
+  UnitPromotions:
+    /^(OrderPriority|AllowsEmbarkation|EmbarkExtraVisibility|LostWithUpgrade|Recon|AirSweepCapable|RivalTerritory|GreatGeneral|GreatAdmiral|HealIfDestroyExcludesBarbarians|NearbyEnemyCombatRange|CapitalDefenseFalloff|CityAttackOnly|ReligiousStrengthLossRivalTerritory|EnemyDamage|CanMoveAfterAttacking|(Open|Rough)(Attack|Defense)|UnitPromotions_(CivilianUnitType|PostCombatRandomPromotion))$/,
+};
 
-const COLUMN = { Buildings: "BuildingType", Policies: "PolicyType", Traits: "TraitType" } as const;
-const PREFIX = { Buildings: "Building_", Policies: "Policy_", Traits: "Trait_" } as const;
+/** Table prefix and key column of the extra tables that belong to each main table. */
+export const EXTRA: Record<Described, { prefix: string; key: string }> = {
+  Buildings: { prefix: "Building_", key: "BuildingType" },
+  Policies: { prefix: "Policy_", key: "PolicyType" },
+  Traits: { prefix: "Trait_", key: "TraitType" },
+  Beliefs: { prefix: "Belief_", key: "BeliefType" },
+  UnitPromotions: { prefix: "UnitPromotions_", key: "PromotionType" },
+};
 
-/** Effects in the game's data that the simulator ignores, so the app can say so. */
-export function notSimulated(w: World, table: "Buildings" | "Policies" | "Traits", type: string): string[] {
-  const row: RulesRow = w.book.get(table, type);
-  const found = Object.entries(row)
-    .filter(([column, value]) => value !== 0 && value !== -1 && value !== "" && typeof value === "number" && !KNOWN[table].test(column))
-    .map(([column]) => column);
-  for (const name of Object.keys(w.book.rules.tables)) {
-    if (!name.startsWith(PREFIX[table]) || KNOWN_TABLES.test(name)) continue;
-    if (w.book.rows(name, COLUMN[table], type).length > 0) found.push(name.slice(PREFIX[table].length));
-  }
-  return found.map((name) => name.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase());
+/** Effects of this entry that the simulator ignores, so the app can say so. */
+export function notSimulated(w: World, table: Described, type: string): string[] {
+  const row = w.book.get(table, type);
+  const { prefix, key } = EXTRA[table];
+  return IGNORED[table]
+    .filter((name) => (name.startsWith(prefix) ? w.book.rows(name, key, type).length > 0 : typeof row[name] === "number" && row[name] !== 0 && row[name] !== -1))
+    .map((name) => name.replace(prefix, "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase());
 }

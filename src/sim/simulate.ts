@@ -1,20 +1,34 @@
+import { runTrade } from "./caravans.ts";
+import { ownFortress, cityStrength } from "./combat.ts";
+import { moveWorkers } from "./crew.ts";
 import {
-  assignCitizens, borderThreshold, buildingUpkeep, cityYields, foodKept, foodSurplus100,
-  goldenAgeThreshold, growthThreshold, happiness, isMilitary, itemModifier, itemRow, nextBorderTile, policyCost,
-  productionCost, purchaseCost, settlerFoodProduction, strategicResources, techCost, unitUpkeep, yield100,
-  type CityYields, wonderKind,
+  assignCitizens, borderThreshold, buildingUpkeep, empireSum, cityYields, connectionIncome100, foodKept, foodSurplus100, goldenAgeThreshold, growthThreshold, medianTechCost,
+  happiness, itemModifier, itemRow, nextBorderTile, policyCost, policySum, productionCost, purchaseCost, settlerFoodProduction, strategicResources,
+  techCost, tradeIncome, unitUpkeep, wonderKind, yield100, type CityYields, type TradeIncome,
 } from "./empire.ts";
-import { findPath, walk } from "./movement.ts";
+import { Game } from "./game.ts";
+import { freePeople, growPeople, usePeople } from "./greatpeople.ts";
+import { awaitProphet, chooseBeliefs, moveMissionaries, reward } from "./missions.ts";
 import { blocker } from "./options.ts";
-import { CULTURE, GOLD, num, pct, PRODUCTION, SCIENCE, str } from "./rulebook.ts";
+import { goldenAgeLength, peopleRates, peopleThreshold } from "./people.ts";
+import { faithPrice, followers, founderBenefits, majority, newCity, noFaiths, noReligion, pantheonCost, peopleBorn, prophetCost, prophetsCome, spreadPressure } from "./religion.ts";
+import { connections, routeUpkeep } from "./roads.ts";
+import { CULTURE, FAITH, GOLD, noYield, num, pct, PRODUCTION, SCIENCE, str } from "./rulebook.ts";
 import { impassable } from "./tiles.ts";
-import type { City, EventKind, Plan, PlanEvent, QueueItem, Report, Site, Snapshot, State, Unit } from "./types.ts";
-import { bestJob, buildBlocker, buildName, buildTime, finishBuild, workRate } from "./workers.ts";
+import { tradeSlots } from "./trade.ts";
+import type { City, Plan, QueueItem, Report, Site, Snapshot, State, Unit } from "./types.ts";
+import { moveArmy, rest } from "./war.ts";
 import type { World } from "./world.ts";
 
-export function initialState(w: World): State {
+export function initialState(w: World, plan?: Plan): State {
   const civ = w.header.civilization;
-  const unit = (id: string, type: string, tile: number): Unit => ({ id, type, tile, path: [], goal: null, job: null });
+  const perCitizen = w.book.define("RELIGION_ATHEISM_PRESSURE_PER_POP");
+  const foreign: State["foreign"] = {};
+  for (const f of plan?.foreign ?? []) {
+    const faiths = { ...noFaiths(), none: f.population * perCitizen };
+    if (f.otherReligion) faiths.other = f.population * w.book.define("RELIGION_INITIAL_FOUNDING_CITY_PRESSURE");
+    foreign[f.id] = { kind: f.kind, population: f.population, faiths, damage: 0, captured: false, converted: false };
+  }
   return {
     turn: 0,
     techs: w.book.rows("Civilization_FreeTechs", "CivilizationType", civ).map((row) => String(row.TechType)),
@@ -32,12 +46,26 @@ export function initialState(w: World): State {
     goldenAges: 0,
     goldenAgePoints: 0,
     cities: [],
-    units: [
-      unit("start:0", String(w.units.get("UNITCLASS_SETTLER")!.Type), w.start),
-      unit("start:1", String(w.units.get("UNITCLASS_WARRIOR")!.Type), w.warriorStart),
-    ],
+    units: [],
     owners: {},
     tiles: {},
+    mapVersion: 0,
+    faith: 0,
+    religion: noReligion(),
+    foreign,
+    routes: [],
+    born: {},
+    boughtWithFaith: {},
+    generalPoints: 0,
+    admiralPoints: 0,
+    scienceLog: [],
+    cultureLog: [],
+    attackBonusTurns: 0,
+    atWar: false,
+    freeTechs: 0,
+    freePolicyPicks: 0,
+    freePeople: 0,
+    freePeopleTaken: 0,
   };
 }
 
@@ -47,7 +75,7 @@ export function simulate(w: World, plan: Plan, turns: number): Snapshot[] {
   const snapshots: Snapshot[] = [];
   for (let t = 0; t <= turns; t++) {
     const report = run.play();
-    snapshots.push({ state: structuredClone(run.s), report, events: run.events });
+    snapshots.push({ state: structuredClone(run.s), report, events: run.g.events });
     run.endTurn(report);
   }
   return snapshots;
@@ -87,86 +115,72 @@ export function policyBlocker(w: World, s: State, policy: string): string | null
   const needed = str(branch, "EraPrereq");
   const reached = Math.max(0, ...s.techs.map((t) => eraId(String(book.get("Technologies", t).Era))));
   if (needed && eraId(needed) > reached) return `needs the ${book.name("Eras", needed)}`;
-  if (num(branch, "LockedWithoutReligion") === 1) return "needs a religion, which is not simulated";
   return null;
 }
 
 class Run {
+  readonly g: Game;
   readonly s: State;
-  events: PlanEvent[] = [];
   private readonly w: World;
   private readonly plan: Plan;
-  private readonly said = new Set<string>();
-  private pending: PlanEvent[] = [];
   private lastResearch: string | null = null;
   private readonly lastBuilding = new Map<string, string | null>();
+  private readonly spentOrders = new Set<string>();
+  private readonly personOrders = new Map<string, string>();
 
   constructor(w: World, plan: Plan) {
     this.w = w;
     this.plan = plan;
-    this.s = initialState(w);
-  }
-
-  private note(kind: EventKind, text: string, at: { tile?: number; city?: string } = {}): void {
-    this.events.push({ turn: this.s.turn, kind, text, ...at });
-  }
-
-  /** Something that finished while the turn was ending, so the player sees it next turn. */
-  private later(text: string, at: { tile?: number; city?: string } = {}): void {
-    this.pending.push({ turn: this.s.turn + 1, kind: "done", text, ...at });
-  }
-
-  /** Says each thing once, not on every turn it stays true. */
-  private warn(text: string, at: { tile?: number; city?: string } = {}, key = text): void {
-    if (this.said.has(key)) return;
-    this.said.add(key);
-    this.note("warning", text, at);
-  }
-
-  private at(tile: number): string {
-    const { x, y } = this.w.grid.tile(tile);
-    return `(${x}, ${y})`;
+    this.s = initialState(w, plan);
+    this.g = new Game(w, plan, this.s);
+    this.g.addUnit("start:0", String(w.units.get("UNITCLASS_SETTLER")!.Type), null, w.start);
+    this.g.addUnit("start:1", String(w.units.get("UNITCLASS_WARRIOR")!.Type), null, w.warriorStart);
   }
 
   // ---- Your turn --------------------------------------------------------------------------
 
   play(): Report {
-    const { w, s } = this;
-    this.events = this.pending;
-    this.pending = [];
+    const { w, s, g } = this;
+    g.newTurn();
     for (const city of s.cities) city.boughtThisTurn = false;
     this.happenings();
     this.settlers();
     this.adoptPolicies();
+    this.freeTechs();
+    chooseBeliefs(g);
+    longCount(g);
+    freePeople(g);
+    runTrade(g);
+    usePeople(g, this.spentOrders, this.personOrders);
+    moveMissionaries(g);
+    moveWorkers(g);
+    moveArmy(g);
+    // Units cannot move on the turn you buy them.
     this.purchases();
-    this.army();
-    this.workers();
+    g.spreadOut();
 
-    const happy = happiness(w, s);
-    for (const city of s.cities) assignCitizens(w, s, city, this.site(city.id), happy);
+    const happy = happiness(w, s, this.plan.foreign);
+    for (const city of s.cities) assignCitizens(w, s, city, g.site(city.id), happy);
     for (const city of s.cities) this.chooseProduction(city);
     const research = this.chooseResearch();
     return this.report(happy, research);
   }
 
-  private site(id: string): Site | undefined {
-    return this.plan.sites.find((site) => site.id === id);
-  }
-
   private happenings(): void {
-    const { s } = this;
+    const { s, g } = this;
     for (const h of this.plan.happenings.filter((x) => x.turn === s.turn)) {
       if (h.kind === "gold") s.gold100 += h.amount * 100;
       else if (h.kind === "culture") s.culture += h.amount;
+      else if (h.kind === "faith") s.faith += h.amount;
       else if (h.kind === "science") s.scienceOverflow100 += h.amount * 100;
-      else if (h.tech && !s.techs.includes(h.tech)) s.techs.push(h.tech);
+      else if (h.tech) g.learn(h.tech);
       const what = h.kind === "tech" ? (h.tech ? this.w.book.name("Technologies", h.tech) : "a technology") : `${h.amount} ${h.kind}`;
-      this.note("done", `You noted: gained ${what}`);
+      g.note("done", `You noted: gained ${what}`);
     }
   }
 
   private settlers(): void {
-    const { w, s, plan } = this;
+    const { w, s, plan, g } = this;
     const settlers = s.units.filter((u) => num(w.book.get("Units", u.type), "Found") === 1);
     const ordered = new Set(
       s.units.flatMap((u) => {
@@ -178,118 +192,96 @@ class Run {
     for (const unit of settlers) {
       const order = plan.unitOrders[unit.id];
       if (order?.kind === "move") {
-        this.travel(unit, w.grid.index(order.x, order.y), order.leave);
+        if (s.turn >= order.leave) g.travel(unit, w.grid.index(order.x, order.y));
         continue;
       }
-      const site = order ? this.site(order.site) : open.shift();
+      const site = order ? g.site(order.site) : open.shift();
       if (!site || s.cities.some((c) => c.id === site.id)) {
-        this.warn("A Settler has no city site to go to", { tile: unit.tile }, `homeless ${unit.id}`);
+        g.warn("A Settler has no city site to go to", { tile: unit.tile }, `homeless ${unit.id}`);
         continue;
       }
       const goal = w.grid.index(site.x, site.y);
       const problem = this.foundingProblem(goal);
       if (problem) {
-        this.warn(`Cannot settle ${site.name}: ${problem}`, { tile: goal });
+        g.warn(`Cannot settle ${site.name}: ${problem}`, { tile: goal });
         continue;
       }
-      const left = this.travel(unit, goal, 0, ` to found ${site.name}`);
-      if (unit.tile === goal && left > 0) this.found(unit, site, goal);
+      const left = g.travel(unit, goal, ` to found ${site.name}`);
+      if (left === null) g.warn(`A Settler cannot reach ${site.name}`, { tile: goal });
+      else if (unit.tile === goal && left > 0) this.found(unit, site, goal);
     }
   }
 
   private foundingProblem(tile: number): string | null {
-    const { w, s } = this;
+    const { w, s, plan } = this;
     if (w.grid.tile(tile).plot === "water" || impassable(w, tile)) return "cities need passable land";
-    const near = s.cities.find((c) => w.grid.distance(c.tile, tile) <= w.book.define("MIN_CITY_RANGE"));
+    const others = plan.foreign.map((f) => ({ name: f.name, tile: w.grid.index(f.x, f.y) }));
+    const near = [...s.cities, ...others].find((c) => w.grid.distance(c.tile, tile) <= w.book.define("MIN_CITY_RANGE"));
     if (near) return `too close to ${near.name} (needs 3 tiles in between)`;
-    if (happiness(w, s) <= w.book.define("VERY_UNHAPPY_THRESHOLD")) return "your people are too unhappy";
+    if (happiness(w, s, plan.foreign) <= w.book.define("VERY_UNHAPPY_THRESHOLD")) return "your people are too unhappy";
     return null;
   }
 
   private found(unit: Unit, site: Site, tile: number): void {
-    const { w, s } = this;
+    const { w, s, g } = this;
     const capital = s.cities.length === 0;
-    const city: City = {
-      id: site.id, name: site.name, tile, capital, founded: s.turn, population: 1, food100: 0, overflow100: 0,
-      progress: {}, buildings: [], free: [], cultureStored: 0, cultureLevel: 0, worked: [], made: {}, current: null, boughtThisTurn: false,
-    };
+    const population = 1 + policySum(w, s, "NewCityExtraPopulation");
+    const faiths = noFaiths();
+    const perCitizen = w.book.define("RELIGION_ATHEISM_PRESSURE_PER_POP");
+    faiths.none = perCitizen * population;
+    // New cities know your pantheon, but not your religion.
+    if (s.religion.pantheon && !s.religion.founded) faiths.pantheon = perCitizen * population * 2;
+    const city: City = { ...newCity(site.id, site.name, tile, s.turn, population), capital, faiths };
     if (capital) {
       for (const row of w.book.rows("Civilization_FreeBuildingClasses", "CivilizationType", w.header.civilization)) {
         const building = w.buildings.get(String(row.BuildingClassType));
         if (building) city.buildings.push(String(building.Type));
       }
     }
-    s.units = s.units.filter((u) => u !== unit);
+    g.remove(unit);
     s.cities.push(city);
-    s.mostCities = Math.max(s.mostCities, s.cities.length);
+    s.mapVersion++;
+    g.countCities();
     for (const i of w.grid.within(tile, 1)) s.owners[i] ??= city.id;
     // Founding removes whatever grew on the tile.
     (s.tiles[tile] ??= {}).cleared = true;
-    this.note("do", `Found ${site.name} at ${this.at(tile)}`, { tile, city: site.id });
-    this.freeBuildings(city);
-  }
-
-  private freeBuildings(city: City): void {
-    const { w, s } = this;
-    if (s.freeCulture > 0) {
-      s.freeCulture--;
-      s.owedCulture.push(city.id);
-      this.payOwedCulture();
+    g.note("do", `Found ${site.name} at ${g.at(tile)}`, { tile, city: site.id });
+    for (let n = num(w.trait, "ExtraFoundedCityTerritoryClaimRange"); n > 0; n--) {
+      const next = nextBorderTile(w, s, city);
+      if (next === null) break;
+      s.owners[next] = city.id;
     }
-    if (s.freeFood > 0) {
-      s.freeFood--;
-      const aqueduct = w.buildings.get("BUILDINGCLASS_AQUEDUCT");
-      if (aqueduct) this.giveBuilding(city, String(aqueduct.Type));
-    }
-  }
-
-  private giveBuilding(city: City, type: string): void {
-    if (!city.buildings.includes(type)) city.buildings.push(type);
-    city.free.push(type);
-    this.note("done", `${city.name} receives a free ${this.w.book.name("Buildings", type)}`, { tile: city.tile, city: city.id });
-  }
-
-  private payOwedCulture(): void {
-    const { w, s } = this;
-    s.owedCulture = s.owedCulture.filter((id) => {
-      const city = s.cities.find((c) => c.id === id)!;
-      let best: { type: string; weight: number } | null = null;
-      for (const row of w.buildings.values()) {
-        const type = String(row.Type);
-        const culture = w.book.yieldsOf("Building_YieldChanges", { BuildingType: type })[CULTURE]!;
-        const cost = num(row, "Cost");
-        if (culture <= 0 || cost <= 0 || wonderKind(w, type) || blocker(w, s, city, "building", type)) continue;
-        if (!best || culture / cost > best.weight) best = { type, weight: culture / cost };
-      }
-      if (best) this.giveBuilding(city, best.type);
-      return !best;
-    });
+    g.freeBuildings(city);
   }
 
   private adoptPolicies(): void {
-    const { w, s, plan } = this;
-    this.payOwedCulture();
+    const { w, s, plan, g } = this;
+    g.payOwedCulture();
     if (s.cities.length === 0) return;
-    for (let cost = policyCost(w, s); s.culture >= cost; cost = policyCost(w, s)) {
+    for (let cost = policyCost(w, s); s.freePolicyPicks > 0 || s.culture >= cost; cost = policyCost(w, s)) {
       const wanted = plan.policies.flatMap((goal) => policyChain(w, s.policies, goal));
       const next = wanted.find((policy) => {
         const problem = policyBlocker(w, s, policy);
-        if (problem) this.warn(`${w.book.name("Policies", policy)} is postponed: ${problem}`);
+        if (problem) g.warn(`${w.book.name("Policies", policy)} is postponed: ${problem}`);
         return !problem;
       });
       if (!next) {
-        this.warn(wanted.length > 0 ? "A policy is available, but none on your list can be adopted yet" : "A policy is available, but none is planned");
+        g.warn(wanted.length > 0 ? "A policy is available, but none on your list can be adopted yet" : "A policy is available, but none is planned");
         return;
       }
-      s.culture -= cost;
+      const free = s.freePolicyPicks > 0;
+      if (free) {
+        s.freePolicyPicks--;
+        s.freePolicies++;
+      } else s.culture -= cost;
       this.adopt(next);
-      this.note("do", `Adopt ${w.book.name("Policies", next)}`);
+      g.note("do", `Adopt ${w.book.name("Policies", next)}${free ? " for free" : ""}`);
       this.finishBranch(next);
     }
   }
 
   private finishBranch(policy: string): void {
-    const { w, s } = this;
+    const { w, s, g } = this;
     const type = str(w.book.get("Policies", policy), "PolicyBranchType");
     if (!type) return;
     const finisher = str(w.book.get("PolicyBranchTypes", type), "FreeFinishingPolicy");
@@ -298,44 +290,72 @@ class Run {
     if (!members.every((row) => s.policies.includes(String(row.Type)))) return;
     s.freePolicies++;
     this.adopt(finisher);
-    this.note("done", `${w.book.name("PolicyBranchTypes", type)} completed`);
+    g.note("done", `${w.book.name("PolicyBranchTypes", type)} completed`);
   }
 
   private adopt(policy: string): void {
-    const { w, s } = this;
-    const row = w.book.get("Policies", policy);
+    const { w, s, g } = this;
+    const { book } = w;
+    const row = book.get("Policies", policy);
     s.policies.push(policy);
-    const capital = s.cities.find((c) => c.capital)!;
-    for (const free of w.book.rows("Policy_FreeUnitClasses", "PolicyType", policy)) {
+    const capital = g.capital ?? s.cities[0]!;
+    for (const free of book.rows("Policy_FreeUnitClasses", "PolicyType", policy)) {
       const unit = w.units.get(String(free.UnitClassType));
-      for (let n = 1; unit && n <= num(free, "Count"); n++) this.addUnit(`policy:${policy}#${n}`, String(unit.Type), capital);
+      for (let n = 1; unit && n <= num(free, "Count"); n++) this.freeUnit(`policy:${policy}#${n}`, String(unit.Type), capital);
     }
-    if (num(row, "GoldenAgeTurns") > 0) this.startGoldenAge(num(row, "GoldenAgeTurns"));
+    for (const r of book.rows("Policy_FreePromotions", "PolicyType", policy)) for (const unit of s.units) g.grantIfValid(unit, String(r.PromotionType));
+    if (num(row, "GoldenAgeTurns") > 0) g.startGoldenAge(num(row, "GoldenAgeTurns"));
     s.freeCulture += num(row, "NumCitiesFreeCultureBuilding");
     s.freeFood += num(row, "NumCitiesFreeFoodBuilding");
-    for (const city of s.cities) this.freeBuildings(city);
+    s.freePeople += num(row, "NumFreeGreatPeople");
+    s.freeTechs += num(row, "NumFreeTechs");
+    for (const city of s.cities) g.freeBuildings(city);
   }
 
-  private startGoldenAge(turns: number): void {
-    this.s.goldenAgeTurns += pct(turns, num(this.w.speed, "GoldenAgePercent"));
-    this.note("done", "A golden age begins");
+  private freeUnit(id: string, type: string, city: City): void {
+    const { w, s, g } = this;
+    if (w.book.get("Units", type).Class === "UNITCLASS_PROPHET") s.religion.prophets++;
+    g.addUnit(id, type, city);
   }
 
-  private addUnit(id: string, type: string, city: City): void {
-    this.s.units.push({ id, type, tile: city.tile, path: [], goal: null, job: null });
+  private freeTechs(): void {
+    const { w, s, g } = this;
+    while (s.freeTechs > 0) {
+      const tech = this.nextResearch();
+      if (!tech) {
+        g.warn("You can choose a free technology, but none is planned");
+        return;
+      }
+      s.freeTechs--;
+      g.learn(tech);
+      g.note("do", `Choose ${w.book.name("Technologies", tech)} as your free technology`);
+    }
   }
 
   private purchases(): void {
-    const { w, s } = this;
+    const { w, s, g } = this;
     for (const city of s.cities) {
-      for (const item of this.site(city.id)?.queue ?? []) {
-        if (!item.buy || city.boughtThisTurn || (!item.repeat && city.made[item.id])) continue;
-        const cost = purchaseCost(w, s, item.kind, item.type);
-        if (cost === null) this.warn(`${this.itemName(item)} cannot be bought with gold`, { city: city.id });
-        if (cost === null || s.gold100 < cost * 100 || blocker(w, s, city, item.kind, item.type)) continue;
-        s.gold100 -= cost * 100;
+      if (city.puppet) continue;
+      for (const item of g.site(city.id)?.queue ?? []) {
+        if ((!item.buy && !item.faith) || city.boughtThisTurn || (!item.repeat && city.made[item.id])) continue;
+        const here = { tile: city.tile, city: city.id };
+        if (item.faith) {
+          if (blocker(w, s, city, item.kind, item.type, true)) continue;
+          const price = faithPrice(w, s, city, item.kind, item.type);
+          if (typeof price !== "number" || s.faith < price) continue;
+          s.faith -= price;
+          const row = itemRow(w, item.kind, item.type);
+          if (row.Special === "SPECIALUNIT_PEOPLE") s.boughtWithFaith[String(row.Class)] = (s.boughtWithFaith[String(row.Class)] ?? 0) + 1;
+          if (row.Class === "UNITCLASS_PROPHET") s.religion.prophets++;
+          g.note("do", `Buy ${this.itemName(item)} in ${city.name} for ${price} faith`, here);
+        } else {
+          const cost = purchaseCost(w, s, item.kind, item.type);
+          if (cost === null) g.warn(`${this.itemName(item)} cannot be bought with gold`, { city: city.id });
+          if (cost === null || s.gold100 < cost * 100 || blocker(w, s, city, item.kind, item.type)) continue;
+          s.gold100 -= cost * 100;
+          g.note("do", `Buy ${this.itemName(item)} in ${city.name} for ${cost} gold`, here);
+        }
         city.boughtThisTurn = true;
-        this.note("do", `Buy ${this.itemName(item)} in ${city.name} for ${cost} gold`, { tile: city.tile, city: city.id });
         this.complete(city, item);
       }
     }
@@ -345,123 +365,19 @@ class Run {
     return this.w.book.name(item.kind === "unit" ? "Units" : "Buildings", item.type);
   }
 
-  /** Moves one turn towards the goal and returns the movement left. */
-  private travel(unit: Unit, goal: number, leave: number, purpose = ""): number {
-    const { w, s } = this;
-    const moves = num(w.book.get("Units", unit.type), "Moves");
-    const name = w.book.name("Units", unit.type);
-    if (goal < 0 || unit.tile === goal || s.turn < leave) return moves;
-    if (unit.goal !== goal) {
-      const path = findPath(w, s, unit.tile, goal, moves);
-      if (!path) {
-        this.warn(`${name} cannot reach ${this.at(goal)} by land`, { tile: goal });
-        return moves;
-      }
-      unit.goal = goal;
-      unit.path = path;
-      this.note("do", `Send ${name} from ${this.at(unit.tile)} to ${this.at(goal)}${purpose}`, { tile: unit.tile });
-    }
-    const left = walk(w, s, unit, moves);
-    if (unit.tile === goal) {
-      unit.goal = null;
-      if (isMilitary(w, unit)) this.note("done", `${name} arrives at ${this.at(goal)}`, { tile: goal });
-    }
-    return left;
-  }
-
-  private army(): void {
-    const { w, s, plan } = this;
-    for (const unit of s.units) {
-      if (!isMilitary(w, unit)) continue;
-      const scout = w.book.get("Units", unit.type).CombatClass === "UNITCOMBAT_RECON";
-      const order = plan.unitOrders[unit.id];
-      if (order?.kind === "move") this.travel(unit, w.grid.index(order.x, order.y), order.leave);
-      else if (plan.army && !scout && w.book.get("Units", unit.type).Domain === "DOMAIN_LAND") {
-        this.travel(unit, w.grid.index(plan.army.x, plan.army.y), plan.army.leave);
-      }
-    }
-  }
-
-  private workers(): void {
-    const { w, s, plan } = this;
-    const crew = s.units.filter((u) => u.type === w.units.get("UNITCLASS_WORKER")?.Type);
-    const taken = new Set(crew.flatMap((u) => (u.job ? [u.job.tile] : [])));
-    for (const unit of crew) {
-      const order = plan.unitOrders[unit.id];
-      if (order?.kind === "move") {
-        unit.job = null;
-        this.travel(unit, w.grid.index(order.x, order.y), order.leave);
-        continue;
-      }
-      if (!unit.job) {
-        unit.job = this.plannedJob(taken) ?? (plan.autoWorkers ? this.autoJob(unit, taken) : null);
-        if (!unit.job) continue;
-        taken.add(unit.job.tile);
-        const build = buildName(w, unit.job.build);
-        this.note("do", `Worker: ${build} at ${this.at(unit.job.tile)}`, { tile: unit.job.tile });
-      }
-      const { tile, build } = unit.job;
-      const left = this.travelQuietly(unit, tile);
-      if (left === null) {
-        this.warn(`A worker cannot reach ${this.at(tile)}`, { tile });
-        unit.job = null;
-      } else if (unit.tile === tile && left > 0) {
-        this.work(unit, tile, build);
-      }
-    }
-  }
-
-  private plannedJob(taken: Set<number>): Unit["job"] {
-    const { w, s, plan } = this;
-    for (const job of plan.workerJobs) {
-      const tile = w.grid.index(job.x, job.y);
-      if (tile < 0 || taken.has(tile) || buildBlocker(w, s, tile, job.build)) continue;
-      return { tile, build: job.build, id: job.id };
-    }
-    return null;
-  }
-
-  private autoJob(unit: Unit, taken: Set<number>): Unit["job"] {
-    const planned = this.plan.workerJobs.map((job) => this.w.grid.index(job.x, job.y));
-    const job = bestJob(this.w, this.s, unit, new Set([...taken, ...planned]));
-    return job && { ...job, id: null };
-  }
-
-  private travelQuietly(unit: Unit, goal: number): number | null {
-    const { w, s } = this;
-    const moves = num(w.book.get("Units", unit.type), "Moves");
-    if (unit.tile === goal) return moves;
-    if (unit.goal !== goal) {
-      const path = findPath(w, s, unit.tile, goal, moves);
-      if (!path) return null;
-      unit.goal = goal;
-      unit.path = path;
-    }
-    return walk(w, s, unit, moves);
-  }
-
-  private work(unit: Unit, tile: number, build: string): void {
-    const { w, s } = this;
-    const change = (s.tiles[tile] ??= {});
-    if (change.building !== build) change.progress = 0;
-    change.building = build;
-    change.progress = (change.progress ?? 0) + workRate(w, s, unit);
-    if (change.progress < buildTime(w, s, tile, build)) return;
-    const { production } = finishBuild(w, s, tile, build);
-    unit.job = null;
-    unit.goal = null;
-    this.later(`${buildName(w, build)} finished at ${this.at(tile)}`, { tile });
-    const city = s.cities.find((c) => c.id === s.owners[tile]);
-    if (production > 0 && city) city.overflow100 += production * 100;
-  }
-
   private chooseProduction(city: City): void {
-    const { w, s } = this;
-    const queue = this.site(city.id)?.queue ?? [];
+    const { w, s, g } = this;
+    if (city.puppet || !g.site(city.id)) {
+      city.current = this.ownChoice(city);
+      return;
+    }
+    const queue = g.site(city.id)!.queue;
     let current: QueueItem | null = null;
     let waiting: { item: QueueItem; why: string } | null = null;
     for (const item of queue) {
-      if (item.buy || (!item.repeat && city.made[item.id])) continue;
+      if (item.buy || item.faith || (!item.repeat && city.made[item.id])) continue;
+      // Nothing to wait for: the city got it for free, or captured it with the building.
+      if (item.kind === "building" && city.buildings.includes(item.type)) continue;
       const problem = blocker(w, s, city, item.kind, item.type);
       if (!problem) {
         current = item;
@@ -472,28 +388,45 @@ class Run {
     const here = { tile: city.tile, city: city.id };
     if (waiting) {
       const instead = current ? `builds ${this.itemName(current)} meanwhile` : "has nothing else to build";
-      this.warn(`${city.name}: ${this.itemName(waiting.item)} must wait (${waiting.why}), so the city ${instead}`, here);
+      g.warn(`${city.name}: ${this.itemName(waiting.item)} must wait (${waiting.why}), so the city ${instead}`, here, `wait ${city.id} ${waiting.item.id}`);
     } else if (!current && this.lastBuilding.get(city.id) !== null) {
-      this.note("warning", `${city.name} has nothing to build`, here);
+      g.note("warning", `${city.name} has nothing to build`, here);
     }
     city.current = current?.id ?? null;
     const label = current && `${current.id}/${city.made[current.id] ?? 0}`;
     if (current && this.lastBuilding.get(city.id) !== label) {
-      this.note("do", `${city.name}: build ${this.itemName(current)}`, here);
+      g.note("do", `${city.name}: build ${this.itemName(current)}`, here);
     }
     this.lastBuilding.set(city.id, label);
   }
 
-  private chooseResearch(): string | null {
-    const { w, s, plan } = this;
-    if (s.cities.length === 0) return null;
-    let next: string | null = null;
-    for (const goal of plan.research) {
-      next = nextStep(w, s.techs, goal);
-      if (next) break;
+  /** Captured cities have no queue of yours: a courthouse first, then the cheapest building. */
+  private ownChoice(city: City): string | null {
+    const { w, s } = this;
+    if (city.current && !blocker(w, s, { ...city, puppet: false }, "building", city.current.slice(AUTO.length))) return city.current;
+    const options = [...w.buildings.values()]
+      .filter((row) => num(row, "Cost") > 0 && !wonderKind(w, String(row.Type)))
+      .filter((row) => num(row, "NoOccupiedUnhappiness") === 0 || city.occupied === true)
+      .filter((row) => !blocker(w, s, { ...city, puppet: false }, "building", String(row.Type)));
+    const courthouse = options.find((row) => num(row, "NoOccupiedUnhappiness") === 1);
+    const best = courthouse ?? options.sort((a, b) => num(a, "Cost") - num(b, "Cost"))[0];
+    return best ? AUTO + String(best.Type) : null;
+  }
+
+  private nextResearch(): string | null {
+    for (const goal of this.plan.research) {
+      const next = nextStep(this.w, this.s.techs, goal);
+      if (next) return next;
     }
-    if (!next) this.warn("No research is planned from here on");
-    else if (next !== this.lastResearch) this.note("do", `Research ${w.book.name("Technologies", next)}`);
+    return null;
+  }
+
+  private chooseResearch(): string | null {
+    const { w, s, g } = this;
+    if (s.cities.length === 0) return null;
+    const next = this.nextResearch();
+    if (!next) g.warn("No research is planned from here on");
+    else if (next !== this.lastResearch) g.note("do", `Research ${w.book.name("Technologies", next)}`);
     this.lastResearch = next;
     return next;
   }
@@ -501,21 +434,43 @@ class Run {
   // ---- What the turn produces ---------------------------------------------------------------
 
   private yields = new Map<string, CityYields>();
+  private trade: TradeIncome = { routes: [], cities: new Map() };
 
   private report(happy: number, research: string | null): Report {
-    const { w, s } = this;
+    const { w, s, plan } = this;
+    const { book } = w;
     this.yields = new Map(s.cities.map((city) => [city.id, cityYields(w, s, city, happy)]));
+    this.trade = tradeIncome(w, s, plan.foreign, this.yields);
+    for (const [id, extra] of this.trade.cities) this.yields.get(id)!.extra100 = extra;
     const total = (index: number) => s.cities.reduce((sum, city) => sum + yield100(this.yields.get(city.id)!, city, index), 0);
-    const science = total(SCIENCE);
-    let culture = Math.trunc(total(CULTURE) / 100);
-    if (s.goldenAgeTurns > 0) culture = pct(culture, 100 + w.book.define("GOLDEN_AGE_CULTURE_MODIFIER"));
+    // Morocco gains from every player it trades with.
+    const partners = new Set(s.routes.filter((r) => r.kind === "gold").map((r) => r.to)).size;
+    const perPartner = w.trait ? book.yieldsOf("Trait_YieldChangesPerTradePartner", { TraitType: String(w.trait.Type) }) : noYield();
+    const founder = founderBenefits(w, s, plan.foreign);
+
+    const gold100 = total(GOLD) + connectionIncome100(w, s) + (founder.gold + partners * perPartner[GOLD]!) * 100 - (buildingUpkeep(w, s) + unitUpkeep(w, s) + routeUpkeep(w, s)) * 100;
+    let science = total(SCIENCE);
+    if (happy >= 0) science += pct(science, policySum(w, s, "HappinessToScience"));
+    // Debts are paid with science.
+    science = Math.max(0, science + Math.min(0, s.gold100 + gold100));
+    let culture = Math.trunc(total(CULTURE) / 100) + founder.culture + partners * perPartner[CULTURE]!;
+    if (happy > 0) culture += pct(happy, policySum(w, s, "HappinessToCulture"));
+    if (s.goldenAgeTurns > 0) culture += pct(culture, book.define("GOLDEN_AGE_CULTURE_MODIFIER"));
+    const faith = Math.trunc(total(FAITH) / 100) + founder.faith;
+
     const cost = research ? techCost(w, s, research) : 0;
     const left100 = cost * 100 - (research ? (s.techProgress100[research] ?? 0) : 0) - s.scienceOverflow100;
+    const links = connections(w, s);
+    const { religion } = s;
     return {
       happiness: happy,
-      goldPerTurn: total(GOLD) / 100 - buildingUpkeep(w, s) - unitUpkeep(w, s),
+      goldPerTurn: gold100 / 100,
       sciencePerTurn: science / 100,
       culturePerTurn: culture,
+      faithPerTurn: faith,
+      faithGoal: !religion.pantheon ? pantheonCost(w, plan.religion.rivalPantheons) : prophetsCome(w, s) ? prophetCost(w, s) : null,
+      tradeSlots: tradeSlots(w, s),
+      tradeRoutes: this.trade.routes,
       policyCost: policyCost(w, s),
       researching: research,
       researchCost: cost,
@@ -527,6 +482,10 @@ class Run {
         const rate = this.production100(city, item, happy);
         const needed = item ? productionCost(w, s, item.kind, item.type) * 100 : 0;
         const left = needed - (item ? (city.progress[item.type] ?? 0) : 0) - city.overflow100;
+        const people: Report["cities"][number]["people"] = {};
+        for (const { cls, rate100 } of peopleRates(w, s, city)) {
+          people[cls] = { points: rate100 / 100, have: Math.trunc((city.people100[cls] ?? 0) / 100), needed: peopleThreshold(w, s, cls) };
+        }
         return {
           id: city.id,
           population: city.population,
@@ -537,6 +496,12 @@ class Run {
           gold: yield100(y, city, GOLD) / 100,
           science: yield100(y, city, SCIENCE) / 100,
           culture: yield100(y, city, CULTURE) / 100,
+          faith: yield100(y, city, FAITH) / 100,
+          connected: links.any.has(city.id),
+          followers: followers(w, city.faiths, city.population),
+          majority: majority(w, city.faiths, city.population),
+          people,
+          strength: Math.round(cityStrength(w, ownFortress(w, s, city)) / 100),
           building: item?.type ?? null,
           turnsLeft: item && rate > 0 ? Math.max(1, Math.ceil(left / rate)) : null,
         };
@@ -545,7 +510,8 @@ class Run {
   }
 
   private currentItem(city: City): QueueItem | null {
-    return this.site(city.id)?.queue.find((item) => item.id === city.current) ?? null;
+    if (city.current?.startsWith(AUTO)) return { id: city.current, kind: "building", type: city.current.slice(AUTO.length) };
+    return this.g.site(city.id)?.queue.find((item) => item.id === city.current) ?? null;
   }
 
   private usesFood = (item: QueueItem | null) =>
@@ -566,28 +532,54 @@ class Run {
   // ---- Next turn --------------------------------------------------------------------------
 
   endTurn(report: Report): void {
-    const { s } = this;
+    const { w, s, g, plan } = this;
     const happy = report.happiness;
     this.goldenAge(happy);
-    for (const city of s.cities) {
-      const item = this.currentItem(city);
+    for (const city of [...s.cities]) {
+      let item = this.currentItem(city);
       const rate = this.production100(city, item, happy);
-      this.grow(city, this.food100(city, item, happy));
+      // Cities finish one after the other, so an earlier one may have used the last iron or built the wonder.
+      if (item && !city.puppet && !item.id.startsWith(AUTO) && blocker(w, s, city, item.kind, item.type)) item = null;
+      const food = this.food100(city, item, happy);
+      const culture = Math.trunc(yield100(this.yields.get(city.id)!, city, CULTURE) / 100);
+      growPeople(g, city);
+      this.grow(city, food);
       this.produce(city, item, rate);
-      this.expand(city, Math.trunc(yield100(this.yields.get(city.id)!, city, CULTURE) / 100));
+      this.expand(city, culture);
+      this.unrest(city);
     }
     s.gold100 += Math.round(report.goldPerTurn * 100);
     if (s.gold100 < 0) {
       s.gold100 = 0;
-      this.warn("You run out of gold. The real game then reduces science and may disband units");
+      g.warn("You run out of gold. This costs science, and the real game may disband units");
     }
     s.culture += report.culturePerTurn;
+    s.cultureLog.push(report.culturePerTurn);
+    s.scienceLog.push(Math.trunc(report.sciencePerTurn));
     this.study(report);
+    s.faith += report.faithPerTurn;
+    spreadPressure(w, s, plan.foreign);
+    if (s.religion.founded) for (const id of [...s.cities.map((c) => c.id), ...Object.keys(s.foreign)]) reward(g, id);
+    awaitProphet(g);
+    rest(g);
     s.turn++;
   }
 
+  /** Captured cities calm down turn by turn, and razed ones shrink until nothing is left. */
+  private unrest(city: City): void {
+    const { w, s, g } = this;
+    if (city.resistance > 0) city.resistance--;
+    if (!city.razing) return;
+    city.population -= Math.trunc((100 + num(w.trait, "RazeSpeedModifier")) / 100);
+    if (city.population > 0) return;
+    s.cities = s.cities.filter((c) => c !== city);
+    for (const key of Object.keys(s.owners)) if (s.owners[Number(key)] === city.id) delete s.owners[Number(key)];
+    s.mapVersion++;
+    g.later(`${city.name} is razed to the ground`, { tile: city.tile });
+  }
+
   private goldenAge(happy: number): void {
-    const { w, s } = this;
+    const { w, s, g } = this;
     if (s.cities.length === 0) return;
     if (s.goldenAgeTurns > 0) {
       s.goldenAgeTurns--;
@@ -598,30 +590,31 @@ class Run {
     if (s.goldenAgePoints < needed) return;
     s.goldenAgePoints -= needed;
     s.goldenAges++;
-    s.goldenAgeTurns = pct(w.book.define("GOLDEN_AGE_LENGTH"), num(w.speed, "GoldenAgePercent"));
-    this.later("A golden age begins");
+    s.goldenAgeTurns = goldenAgeLength(w, s, w.book.define("GOLDEN_AGE_LENGTH"));
+    g.later("A golden age begins");
   }
 
   private grow(city: City, surplus100: number): void {
-    const { w } = this;
+    const { w, g } = this;
     const here = { tile: city.tile, city: city.id };
     city.food100 += surplus100;
     const needed = growthThreshold(w, city.population) * 100;
     if (city.food100 >= needed) {
       city.food100 -= needed - pct(needed, foodKept(w, city));
+      peopleBorn(w, city.faiths, city.population, 1);
       city.population++;
-      this.later(`${city.name} grows to ${city.population}`, here);
+      g.later(`${city.name} grows to ${city.population}`, here);
     } else if (city.food100 < 0) {
       city.food100 = 0;
       if (city.population > 1) {
         city.population--;
-        this.later(`${city.name} starves down to ${city.population}`, here);
+        g.later(`${city.name} starves down to ${city.population}`, here);
       }
     }
   }
 
   private produce(city: City, item: QueueItem | null, rate: number): void {
-    const { w, s } = this;
+    const { w, s, g } = this;
     if (!item) {
       city.overflow100 += rate;
       return;
@@ -633,21 +626,77 @@ class Run {
       city.progress[item.type] = progress;
       return;
     }
-    city.overflow100 = Math.min(progress - needed, Math.max(needed, rate));
+    // What exceeds the price of the finished item turns into gold.
+    const extra = progress - needed;
+    city.overflow100 = Math.min(extra, Math.max(needed, rate));
+    s.gold100 += pct(extra - city.overflow100, w.book.define(item.kind === "unit" ? "MAXED_UNIT_GOLD_PERCENT" : "MAXED_BUILDING_GOLD_PERCENT"));
     delete city.progress[item.type];
     this.complete(city, item);
-    this.later(`${city.name} finishes ${this.itemName(item)}`, { tile: city.tile, city: city.id });
+    g.later(`${city.name} finishes ${this.itemName(item)}`, { tile: city.tile, city: city.id });
   }
 
   private complete(city: City, item: QueueItem): void {
     const made = (city.made[item.id] ?? 0) + 1;
     city.made[item.id] = made;
-    if (item.kind === "unit") this.addUnit(`${item.id}#${made}`, item.type, city);
-    else city.buildings.push(item.type);
+    if (item.kind === "unit") this.g.addUnit(`${item.id}#${made}`, item.type, city);
+    else {
+      city.buildings.push(item.type);
+      this.built(city, item.type);
+    }
+  }
+
+  /** One-time effects of a new building. */
+  private built(city: City, type: string): void {
+    const { w, s, g } = this;
+    const { book } = w;
+    const row = book.get("Buildings", type);
+    const version = (cls: string | null) => (cls ? str(w.buildings.get(cls), "Type") : null);
+    const here = version(str(row, "FreeBuildingThisCity"));
+    if (here) g.giveBuilding(city, here);
+    const everywhere = version(str(row, "FreeBuilding"));
+    if (everywhere) for (const c of s.cities) g.giveBuilding(c, everywhere);
+    for (const r of book.rows("Building_FreeUnits", "BuildingType", type)) {
+      const cls = String(book.get("Units", String(r.UnitType)).Class);
+      const own = ownUnit(w, cls);
+      for (let n = 1; own && n <= num(r, "NumUnits"); n++) this.freeUnit(`${type}#${n}`, own, city);
+    }
+    if (num(row, "AllowsWaterRoutes") === 1) s.mapVersion++;
+    const promotion = str(row, "FreePromotion");
+    if (promotion) for (const unit of s.units) g.grantIfValid(unit, promotion);
+    if (str(row, "FreeGreatWork")) city.greatWorks.push(String(row.GreatWorkSlotType));
+    if (city.capital && num(w.trait, "TechBoostFromCapitalScienceBuildings") === 1 && isScienceBuilding(w, type)) {
+      // Half the price of a typical technology, more with the Porcelain Tower or Scientific Revolution.
+      const percent = 50 + empireSum(w, s, "MedianTechPercentChange") + policySum(w, s, "MedianTechPercentChange");
+      s.scienceOverflow100 += pct(medianTechCost(w, s), percent) * 100;
+    }
+    if (num(row, "InstantMilitaryIncrease") === 1) this.terracottaArmy(city, type);
+    if (num(row, "GoldenAge") === 1) g.startGoldenAge(book.define("GOLDEN_AGE_LENGTH"));
+    const people = num(row, "GlobalPopulationChange");
+    if (people > 0) {
+      for (const c of s.cities) {
+        peopleBorn(w, c.faiths, c.population, people);
+        c.population += people;
+      }
+    }
+    s.freeTechs += num(row, "FreeTechs");
+    s.freePolicyPicks += num(row, "FreePolicies");
+    s.freePeople += num(row, "FreeGreatPeople");
+  }
+
+  /** One extra unit of every kind of land unit you have. */
+  private terracottaArmy(city: City, source: string): void {
+    const { w, s, g } = this;
+    const kinds = new Set(
+      s.units
+        .map((u) => w.book.get("Units", u.type))
+        .filter((row) => num(row, "Combat") > 0 && row.Domain === "DOMAIN_LAND")
+        .map((row) => String(row.Type)),
+    );
+    for (const type of kinds) g.addUnit(`${source}:${type}`, type, city);
   }
 
   private expand(city: City, culture: number): void {
-    const { w, s } = this;
+    const { w, s, g } = this;
     city.cultureStored += culture;
     const needed = borderThreshold(w, s, city);
     if (city.cultureStored < needed) return;
@@ -656,11 +705,11 @@ class Run {
     city.cultureStored -= needed;
     city.cultureLevel++;
     s.owners[tile] = city.id;
-    this.later(`${city.name} claims ${this.at(tile)}`, { tile, city: city.id });
+    g.later(`${city.name} claims ${g.at(tile)}`, { tile, city: city.id });
   }
 
   private study(report: Report): void {
-    const { w, s } = this;
+    const { w, s, g } = this;
     const science100 = Math.round(report.sciencePerTurn * 100) + s.scienceOverflow100;
     const tech = report.researching;
     if (!tech) {
@@ -674,9 +723,46 @@ class Run {
       s.techProgress100[tech] = progress;
       return;
     }
-    delete s.techProgress100[tech];
+    g.learn(tech);
     s.scienceOverflow100 = progress - needed;
-    s.techs.push(tech);
-    this.later(`${w.book.name("Technologies", tech)} discovered`);
+    g.later(`${w.book.name("Technologies", tech)} discovered`);
   }
+}
+
+/** Marks what a captured city chose by itself. */
+const AUTO = "auto:";
+const ownUnit = (w: World, cls: string): string | null => str(w.units.get(cls), "Type");
+
+/** Korea counts every building whose own job is science. */
+function isScienceBuilding(w: World, type: string): boolean {
+  const { book } = w;
+  if (num(book.get("Buildings", type), "Capital") === 1) return false;
+  return ["Building_YieldChanges", "Building_YieldChangesPerPop", "Building_YieldChangesPerReligion", "Building_TechEnhancedYieldChanges", "Building_YieldModifiers"].some(
+    (table) => book.yieldsOf(table, { BuildingType: type })[SCIENCE]! > 0,
+  );
+}
+
+const BAKTUN = { start: -3112.3973, days: 144000, year: 365.242199 };
+
+/** After Theology, the Maya choose a Great Person whenever a cycle of their calendar ends. */
+function longCount(g: Game): void {
+  const { w, s } = g;
+  const tech = str(w.trait, "PrereqTech");
+  if (num(w.trait, "MayaCalendarBonuses") !== 1 || (tech && !s.techs.includes(tech))) return;
+  const cycle = (turn: number) => Math.max(0, Math.trunc(((gameYear(w, turn) - BAKTUN.start) * BAKTUN.year) / BAKTUN.days));
+  if (s.turn === 0 || cycle(s.turn) === cycle(s.turn - 1)) return;
+  s.freePeople++;
+  g.note("done", "A cycle of the Maya calendar ends, which brings a free Great Person");
+}
+
+/** The calendar year of a turn. Early turns last decades, late ones months. */
+export function gameYear(w: World, turn: number): number {
+  let months = -4000 * 12;
+  let left = turn;
+  for (const row of w.book.rows("GameSpeed_Turns", "GameSpeedType", w.header.gameSpeed)) {
+    const turns = Math.min(left, num(row, "TurnsPerIncrement"));
+    months += turns * num(row, "MonthIncrement");
+    left -= turns;
+  }
+  return Math.trunc(months / 12);
 }

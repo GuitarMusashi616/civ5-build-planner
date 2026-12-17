@@ -1,20 +1,25 @@
+import type { Rules } from "../rules/index.ts";
 import { readPlanFile, type PlanFile } from "../plan.ts";
 
-// Plans live in this browser only. Exporting makes a file you can keep or move.
+// Plans and the game rules live in this browser only. Exporting makes a file you can keep or move.
 const open = (): Promise<IDBDatabase> =>
   new Promise((resolve, reject) => {
-    const request = indexedDB.open("civ5-build-planner", 1);
-    request.onupgradeneeded = () => request.result.createObjectStore("plans", { keyPath: "id" });
+    const request = indexedDB.open("civ5-build-planner", 2);
+    request.onupgradeneeded = () => {
+      const stores = request.result.objectStoreNames;
+      if (!stores.contains("plans")) request.result.createObjectStore("plans", { keyPath: "id" });
+      if (!stores.contains("rules")) request.result.createObjectStore("rules");
+    };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
 
-async function run<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+async function run<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) => IDBRequest<T>, name: "plans" | "rules" = "plans"): Promise<T> {
   const db = await open();
   try {
     return await new Promise<T>((resolve, reject) => {
-      const transaction = db.transaction("plans", mode);
-      const request = action(transaction.objectStore("plans"));
+      const transaction = db.transaction(name, mode);
+      const request = action(transaction.objectStore(name));
       transaction.oncomplete = () => resolve(request.result);
       transaction.onerror = transaction.onabort = () => reject(transaction.error);
     });
@@ -37,6 +42,9 @@ export const savePlan = (file: PlanFile): Promise<IDBValidKey> =>
   run("readwrite", (s) => s.put({ id: file.id, name: file.name, modified: Date.now(), text: JSON.stringify(file) } satisfies StoredPlan));
 
 export const deletePlan = (id: string): Promise<undefined> => run("readwrite", (s) => s.delete(id));
+
+export const storedRules = (): Promise<Rules | undefined> => run<Rules | undefined>("readonly", (s) => s.get("rules"), "rules");
+export const storeRules = (rules: Rules): Promise<IDBValidKey> => run("readwrite", (s) => s.put(rules, "rules"), "rules");
 
 export const openPlan = (stored: StoredPlan): PlanFile => readPlanFile(stored.text);
 

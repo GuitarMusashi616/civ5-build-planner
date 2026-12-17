@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { cityHitPoints } from "../sim/combat.ts";
 import { num } from "../sim/rulebook.ts";
 import { visibleResource } from "../sim/tiles.ts";
 import { useEditor, type Editor } from "./context.ts";
@@ -161,6 +162,12 @@ function draw(g: CanvasRenderingContext2D, box: { width: number; height: number 
     g.fillStyle = color;
     g.fillText(text, x, y);
   };
+  const bar = (x: number, y: number, health: number) => {
+    g.fillStyle = "#14181d";
+    g.fillRect(x - r * 0.32, y, r * 0.64, Math.max(3, r * 0.1));
+    g.fillStyle = health > 0.5 ? "#8fd45c" : health > 0.25 ? "#f2c14e" : "#ff6b57";
+    g.fillRect(x - r * 0.32, y, r * 0.64 * Math.max(0, health), Math.max(3, r * 0.1));
+  };
   g.textAlign = "center";
   g.textBaseline = "middle";
   g.lineJoin = "round";
@@ -239,6 +246,40 @@ function draw(g: CanvasRenderingContext2D, box: { width: number; height: number 
     g.stroke();
   }
 
+  // Roads join the centres of neighbouring tiles. Cities count as road.
+  const hub = new Set(state.cities.map((c) => c.tile));
+  for (const { i, x, y } of shown) {
+    const route = state.tiles[i]?.route;
+    if (!route) continue;
+    for (const n of grid.neighbors(i)) {
+      const other = state.tiles[n]?.route;
+      if ((!other && !hub.has(n)) || (other && n < i)) continue;
+      const [nx, ny] = place(n);
+      if (Math.hypot(nx - x, ny - y) > r * 2) continue; // across the edge of a map that wraps around
+      g.strokeStyle = route === "ROUTE_RAILROAD" ? "#3b3b3b" : "#7a5230";
+      g.lineWidth = Math.max(2, r / 7);
+      g.beginPath();
+      g.moveTo(x, y);
+      g.lineTo(nx, ny);
+      g.stroke();
+    }
+  }
+  const line = (path: readonly number[], color: string, width: number, dash: number[]) => {
+    g.strokeStyle = color;
+    g.lineWidth = width;
+    g.setLineDash(dash);
+    g.beginPath();
+    path.forEach((i, n) => {
+      const [x, y] = place(i);
+      const [px, py] = n > 0 ? place(path[n - 1]!) : [x, y];
+      if (n === 0 || Math.hypot(x - px, y - py) > r * 2) g.moveTo(x, y);
+      else g.lineTo(x, y);
+    });
+    g.stroke();
+    g.setLineDash([]);
+  };
+  for (const route of state.routes) line(route.path, route.kind === "gold" ? "#ffd54a" : route.kind === "food" ? "#a6e07a" : "#f0a35e", Math.max(1.5, r / 14), [3, 6]);
+
   // Things on tiles.
   const worked = new Set(state.cities.flatMap((c) => c.worked));
   for (const { i, x, y } of shown) {
@@ -257,7 +298,6 @@ function draw(g: CanvasRenderingContext2D, box: { width: number; height: number 
       }
     }
     if (change?.improvement && r > 14) label(book.name("Improvements", change.improvement), x, y + r * 0.62, Math.max(7, r * 0.22), "#f5e6c4");
-    else if (change?.building && r > 14) label("building…", x, y + r * 0.62, Math.max(7, r * 0.22), "#c9c9c9");
     if (worked.has(i) && r > 12) {
       g.fillStyle = "#b8f27c";
       g.strokeStyle = "#1c2a10";
@@ -291,21 +331,35 @@ function draw(g: CanvasRenderingContext2D, box: { width: number; height: number 
     label((city?.capital ? "★ " : "") + site.name, x, y - r * 0.78, Math.max(10, r * 0.34), city ? "#fff" : color);
   }
 
+  for (const f of plan.foreign) {
+    const i = grid.index(f.x, f.y);
+    const there = state.foreign[f.id];
+    const city = state.cities.find((c) => c.id === f.id);
+    const [x, y] = place(i);
+    hexPath(g, x, y, r * 0.5);
+    g.fillStyle = city ? "#8bc34a" : f.kind === "state" ? "#6b7f8c" : "#8e3b46";
+    g.fill();
+    g.strokeStyle = "#14181d";
+    g.lineWidth = 2;
+    g.stroke();
+    label(String(city?.population ?? there?.population ?? f.population), x, y, r * 0.5, "#fff");
+    label(f.name, x, y - r * 0.78, Math.max(10, r * 0.34), "#ffd9d0");
+    if (!city && there && there.damage > 0) bar(x, y + r * 0.6, 1 - there.damage / cityHitPoints(w, f.buildings));
+  }
+
   if (plan.army) {
     const [x, y] = place(grid.index(plan.army.x, plan.army.y));
     label("⚑ army", x, y - r * 0.5, Math.max(10, r * 0.36), "#ff7b6b");
   }
 
-  const stacks = new Map<number, Map<string, number>>();
-  for (const unit of state.units) {
-    const stack = stacks.get(unit.tile) ?? new Map<string, number>();
-    stack.set(unit.type, (stack.get(unit.type) ?? 0) + 1);
-    stacks.set(unit.tile, stack);
-  }
-  for (const [i, stack] of stacks) {
+  // A tile holds one soldier and one civilian. Only caravans and cargo ships share their city's tile.
+  const trading = new Set(state.routes.map((t) => t.unit));
+  const together = new Map<number, typeof state.units>();
+  for (const unit of state.units) if (!trading.has(unit.id)) together.set(unit.tile, [...(together.get(unit.tile) ?? []), unit]);
+  for (const [i, units] of together) {
     const [cx, cy] = place(i);
     const onCity = state.cities.some((c) => c.tile === i);
-    [...stack].forEach(([type, count], n, all) => {
+    units.forEach(({ type, damage }, n, all) => {
       const x = cx + (n - (all.length - 1) / 2) * r * 0.62;
       const y = cy + (onCity ? r * 0.72 : 0);
       const military = num(book.get("Units", type), "Combat") > 0;
@@ -320,22 +374,15 @@ function draw(g: CanvasRenderingContext2D, box: { width: number; height: number 
         g.font = `700 ${r * 0.27}px system-ui, sans-serif`;
         g.fillStyle = "#fff";
         g.fillText(book.name("Units", type).slice(0, 3), x, y);
-        if (count > 1) label(`×${count}`, x + r * 0.28, y + r * 0.28, r * 0.28, "#ffe082");
       }
+      if (damage > 0) bar(x, y + r * 0.34, 1 - damage / 100);
     });
   }
 
   const unit = state.units.find((u) => u.id === e.unit);
   if (unit) {
     const path = unit.goal !== null ? unit.path : [];
-    g.strokeStyle = "#ffe082";
-    g.lineWidth = 2.5;
-    g.setLineDash([6, 5]);
-    g.beginPath();
-    g.moveTo(...place(unit.tile));
-    for (const i of path) g.lineTo(...place(i));
-    g.stroke();
-    g.setLineDash([]);
+    line([unit.tile, ...path], "#ffe082", 2.5, [6, 5]);
     const [x, y] = place(unit.tile);
     g.beginPath();
     g.arc(x, y, r * 0.5, 0, 7);

@@ -40,9 +40,12 @@ function localSaves(): Plugin {
 
 const key = (path: string) => path.split(/[\\/]Saves[\\/]/).at(-1)!.replaceAll(/[\\/]/g, "~");
 
-export default defineConfig({
+// The public page is served from a folder named after the repository.
+export default defineConfig(({ command }) => ({
+  base: command === "build" ? "./" : "/",
   plugins: [react(), localSaves()],
   // data/rules.json is made by `npm run extract-rules` and served as /rules.json.
-  publicDir: "data",
+  // It holds the game's own data, so it must never end up in a build.
+  publicDir: command === "build" ? false : "data",
   server: { port: 5175, strictPort: true },
-});
+}));

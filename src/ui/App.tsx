@@ -1,26 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { emptyPlan, newId, PLAN_FORMAT, readPlanFile, rushPlan, type PlanFile } from "../plan.ts";
-import { mapTypeNames, RULES_FORMAT, type Rules } from "../rules/index.ts";
+import { mapTypeNames } from "../rules/index.ts";
 import { parseSave, type Save } from "../save/index.ts";
-import { Rulebook } from "../sim/rulebook.ts";
+import type { Rulebook } from "../sim/rulebook.ts";
 import { createWorld } from "../sim/world.ts";
 import { EditorScreen } from "./EditorScreen.tsx";
+import { DATABASE, loadRules, readRules, TEXTS } from "./rules.ts";
 import { deletePlan, listPlans, openPlan, savePlan, type StoredPlan } from "./store.ts";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-async function loadRules(): Promise<Rulebook> {
-  const response = await fetch("/rules.json");
-  if (!response.ok || !response.headers.get("Content-Type")?.includes("json")) {
-    throw new Error("The game rules are missing. Run `npm run extract-rules`, then reload this page.");
-  }
-  const rules = (await response.json()) as Rules;
-  if (rules.format !== RULES_FORMAT) throw new Error("The game rules are outdated. Run `npm run extract-rules`, then reload this page.");
-  return new Rulebook(rules);
-}
-
 export function App() {
-  const [book, setBook] = useState<Rulebook | null>(null);
+  const [book, setBook] = useState<Rulebook | null | undefined>(undefined);
   const [file, setFile] = useState<PlanFile | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -28,9 +19,45 @@ export function App() {
   }, []);
   const close = useCallback(() => setFile(null), []);
   if (error) return <main className="home"><h1>Civ 5 build planner</h1><p className="error">{error}</p></main>;
-  if (!book) return <main className="home"><p>Loading the game rules…</p></main>;
+  if (book === undefined) return <main className="home"><p>Loading the game rules…</p></main>;
+  if (book === null) return <Setup onReady={setBook} />;
   if (file) return <EditorScreen key={file.id} book={book} initial={file} onClose={close} onOpen={setFile} />;
   return <Home book={book} onOpen={setFile} />;
+}
+
+/** First visit: the rules belong to Firaxis, so each player reads them from their own copy of the game. */
+function Setup({ onReady }: { onReady: (book: Rulebook) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const read = (files: FileList | null) => {
+    if (!files?.length) return;
+    setBusy(true);
+    setProblem(null);
+    readRules([...files]).then(onReady, (e) => {
+      setProblem(message(e));
+      setBusy(false);
+    });
+  };
+  return (
+    <main className="home" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); read(e.dataTransfer.files); }}>
+      <h1>Civ 5 build planner</h1>
+      <p>Plan a Civilization V: Brave New World game on your own map. Queue builds, research and policies, march units, and follow the plan turn by turn.</p>
+      <h2>First, read the rules from your game</h2>
+      <p>The planner uses the rules of your own copy of the game. You do this once per browser. The files stay on this computer; nothing is uploaded.</p>
+      <ol>
+        <li>Start Civ 5 with Brave New World once, then quit.</li>
+        <li>Open <code>Documents\My Games\Sid Meier's Civilization 5\cache</code>.</li>
+        <li>Choose <code>{DATABASE}</code> and <code>{TEXTS}</code> together.</li>
+      </ol>
+      {problem && <p className="error">{problem}</p>}
+      <label className="file">
+        {busy ? "Reading the rules…" : "Choose both files…"} <input type="file" multiple accept=".db,.json" disabled={busy} onChange={(e) => read(e.target.files)} />
+      </label>
+      <p className="muted">
+        This is a fan project. It is not made or endorsed by Firaxis or 2K. <a href="https://github.com/GuitarMusashi616/civ5-build-planner">Source code</a>
+      </p>
+    </main>
+  );
 }
 
 interface SaveEntry {
@@ -47,6 +74,7 @@ function Home({ book, onOpen }: { book: Rulebook; onOpen: (file: PlanFile) => vo
 
   useEffect(() => {
     listPlans().then(setPlans, (e) => setProblem(`Could not read saved plans: ${message(e)}`));
+    if (!import.meta.env.DEV) return; // Only the local server can list your saves.
     fetch("/api/saves")
       .then((r) => (r.headers.get("Content-Type")?.includes("json") ? r.json() : []))
       .then((list: SaveEntry[]) => setSaves(list), () => setSaves([])); // Optional: you can always pick a file instead.

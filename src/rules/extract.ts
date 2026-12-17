@@ -1,5 +1,9 @@
-import type { DatabaseSync } from "node:sqlite";
 import { RULES_FORMAT, type Rules, type RulesCorrection, type RulesRow } from "./index.ts";
+
+/** The part of SQLite this needs, so it runs on Node's and in the browser. */
+export interface Database {
+  prepare(sql: string): { all(): Record<string, unknown>[]; get(key: string): Record<string, unknown> | undefined };
+}
 
 /** Gameplay tables. The rest of the database is art, sound, UI and AI personality. */
 const TABLES =
@@ -23,7 +27,7 @@ const MINIMUM_ROWS: Record<string, number> = {
   Defines: 1000,
 };
 
-export function extractRules(game: DatabaseSync, text: DatabaseSync, now = new Date()): Rules {
+export function extractRules(game: Database, text: Database, now = new Date()): Rules {
   const names = game
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
     .all()
@@ -90,7 +94,7 @@ function correct(tables: Record<string, RulesRow[]>): RulesCorrection[] {
   ];
 }
 
-function collectText(tables: Record<string, RulesRow[]>, db: DatabaseSync): Record<string, string> {
+function collectText(tables: Record<string, RulesRow[]>, db: Database): Record<string, string> {
   const keys = new Set<string>();
   for (const rows of Object.values(tables)) {
     for (const row of rows) {

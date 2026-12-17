@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import type { Tab } from "./EditorScreen.tsx";
 import type { PlanFile } from "../plan.ts";
 import type { Plan, Snapshot } from "../sim/types.ts";
 import type { World } from "../sim/world.ts";
@@ -20,6 +21,7 @@ export interface Editor {
   selectUnit: (id: string | null) => void;
   site: string;
   selectSite: (id: string) => void;
+  openTab: (tab: Tab) => void;
   /** First turn each technology or policy is owned. */
   learned: Map<string, number>;
   /** Turns on which copies of a queue item appear. */

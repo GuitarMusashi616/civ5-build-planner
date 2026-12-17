@@ -1,46 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { existsSync, readFileSync } from "node:fs";
 import { cityName, emptyPlan, readPlanFile } from "../src/plan.ts";
-import { mapTypeNames, type Rules } from "../src/rules/index.ts";
-import { parseSave } from "../src/save/index.ts";
 import { growthThreshold, happiness, policyCost, productionCost, settlerFoodProduction, techCost } from "../src/sim/empire.ts";
 import { Grid } from "../src/sim/hex.ts";
-import { findPath } from "../src/sim/movement.ts";
-import { num, Rulebook } from "../src/sim/rulebook.ts";
+import { findPath, mover, roomFor } from "../src/sim/movement.ts";
+import { num } from "../src/sim/rulebook.ts";
 import { initialState, nextStep, policyChain, simulate } from "../src/sim/simulate.ts";
 import { tileYield } from "../src/sim/tiles.ts";
-import type { Plan, QueueItem } from "../src/sim/types.ts";
-import { createWorld, type World } from "../src/sim/world.ts";
-import { RULES_FILE } from "../scripts/paths.ts";
-import { fakeSave, type FakeTile } from "./fake-save.ts";
-
-// These tests need the rules from your own copy of the game, which are not in the repository.
-const ready = existsSync(RULES_FILE);
-
-const GRASS = 0;
-const PLAINS = 1;
-const SIZE = 20;
-const START = { x: 10, y: 10 };
-
-function world(tiles: Record<string, FakeTile> = {}): World {
-  const rules = JSON.parse(readFileSync(RULES_FILE, "utf8")) as Rules;
-  const all: Record<string, FakeTile> = {};
-  for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) all[`${x},${y}`] = { plot: 2, terrain: (x + y) % 2 ? PLAINS : GRASS, explored: true };
-  all[`${START.x},${START.y}`]!.units = [[0, 8192], [0, 16385]];
-  for (const [key, tile] of Object.entries(tiles)) all[key] = { ...all[key], ...tile };
-  const { header, map } = parseSave(fakeSave({ width: SIZE, height: SIZE, tiles: all }), mapTypeNames(rules));
-  return createWorld(new Rulebook(rules), {
-    ...header, turn: 0, civilization: "CIVILIZATION_ROME", gameSpeed: "GAMESPEED_STANDARD", handicap: "HANDICAP_PRINCE", worldSize: "WORLDSIZE_STANDARD",
-  }, map);
-}
-
-let n = 0;
-const item = (type: string, extra: Partial<QueueItem> = {}): QueueItem => ({ id: `q${++n}`, kind: type.startsWith("UNIT") ? "unit" : "building", type, ...extra });
-const withQueue = (w: World, ...queue: QueueItem[]): Plan => {
-  const plan = emptyPlan(w);
-  plan.sites[0]!.queue = queue;
-  return plan;
-};
+import type { World } from "../src/sim/world.ts";
+import { item, ready, withQueue, world } from "./world.ts";
 
 describe.skipIf(!ready)("costs at standard speed", () => {
   const w = ready ? world() : (null as unknown as World);
@@ -82,8 +49,9 @@ describe.skipIf(!ready)("map", () => {
     const w = world({ "11,10": { plot: 0 }, "15,15": { plot: 3, terrain: 5 } });
     const s = initialState(w);
     const from = w.grid.index(10, 10);
-    expect(findPath(w, s, from, w.grid.index(12, 10), 2)).toHaveLength(3);
-    expect(findPath(w, s, from, w.grid.index(15, 15), 2)).toBeNull();
+    const m = mover(w, s, "UNIT_WARRIOR");
+    expect(findPath(w, s, m, from, w.grid.index(12, 10))).toHaveLength(3);
+    expect(findPath(w, s, m, from, w.grid.index(15, 15))).toBeNull();
   });
   it("hides strategic resources until their technology is known", () => {
     const w = world({ "12,10": { resource: "RESOURCE_IRON", resourceCount: 6 } });
@@ -148,14 +116,16 @@ describe.skipIf(!ready)("playing a plan", () => {
     expect(end.cities).toHaveLength(2);
   });
 
-  it("marches later units to the army's gathering point", () => {
+  it("marches later units to the army's gathering point, one per tile", () => {
     const w = world();
     const plan = withQueue(w, item("UNIT_WARRIOR", { repeat: true }));
     plan.army = { x: 16, y: 14, leave: 20 };
     const snaps = simulate(w, plan, 60);
     const target = w.grid.index(16, 14);
-    expect(snaps[19]!.state.units.every((u) => u.tile === w.start)).toBe(true);
-    expect(snaps[60]!.state.units.filter((u) => u.tile === target).length).toBeGreaterThan(1);
+    for (const { state } of snaps) for (const unit of state.units) expect(roomFor(w, state, unit, unit.tile)).toBe(true);
+    const near = snaps[60]!.state.units.filter((u) => w.grid.distance(u.tile, target) <= 2);
+    expect(near.length).toBeGreaterThan(2);
+    expect(near.some((u) => u.tile === target)).toBe(true);
   });
 
   it("never lets an edit change what happened before it", () => {

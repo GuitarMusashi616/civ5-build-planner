@@ -6,6 +6,7 @@ export const PRODUCTION = 1;
 export const GOLD = 2;
 export const SCIENCE = 3;
 export const CULTURE = 4;
+export const FAITH = 5;
 export type YieldVector = number[];
 
 export const noYield = (): YieldVector => [0, 0, 0, 0, 0, 0];
@@ -71,7 +72,9 @@ export class Rulebook {
 
   /** Sums the yields in `table` for the given column values, e.g. (Terrain_Yields, TerrainType: TERRAIN_GRASS). */
   yieldsOf(table: string, where: Record<string, string>, valueColumn = "Yield"): YieldVector {
-    const key = `${table}|${valueColumn}|${Object.values(where).join("|")}`;
+    // This runs hundreds of thousands of times per simulation, so the key is put together by hand.
+    let key = valueColumn;
+    for (const column in where) key += "|" + where[column];
     let cache = this.yields.get(table);
     if (!cache) this.yields.set(table, (cache = new Map()));
     let vector = cache.get(key);

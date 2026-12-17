@@ -8,14 +8,21 @@ import { CitiesPanel } from "./CitiesPanel.tsx";
 import { ChecklistPanel, ComparePanel } from "./PlayPanels.tsx";
 import { EditorContext, indexSnapshots, type Editor } from "./context.ts";
 import { MapView } from "./MapView.tsx";
+import { PeoplePanel } from "./PeoplePanel.tsx";
 import { PoliciesPanel, ResearchPanel } from "./ProgressPanels.tsx";
+import { ReligionPanel } from "./ReligionPanel.tsx";
+import { RivalsPanel } from "./RivalsPanel.tsx";
 import { download, savePlan } from "./store.ts";
 import { TilePanel } from "./TilePanel.tsx";
 import { Timeline } from "./Timeline.tsx";
+import { TradePanel } from "./TradePanel.tsx";
 import { UnitsPanel } from "./UnitsPanel.tsx";
 
-const TABS = { cities: "Cities", research: "Research", policies: "Policies", units: "Units", checklist: "Checklist", compare: "Compare" };
-type Tab = keyof typeof TABS;
+const TABS = {
+  cities: "Cities", research: "Research", policies: "Policies", religion: "Religion", people: "People",
+  units: "Units", trade: "Trade", rivals: "Rivals", checklist: "Checklist", compare: "Compare",
+};
+export type Tab = keyof typeof TABS;
 
 export function EditorScreen(props: { book: Rulebook; initial: PlanFile; onClose: () => void; onOpen: (file: PlanFile) => void }) {
   const { book, initial } = props;
@@ -90,6 +97,7 @@ export function EditorScreen(props: { book: Rulebook; initial: PlanFile; onClose
       selectSite(id);
       setTab("cities");
     },
+    openTab: setTab,
     ...index,
   };
   const warnings = snaps.reduce((sum, s) => sum + s.events.filter((e) => e.kind === "warning").length, 0);
@@ -134,6 +142,10 @@ export function EditorScreen(props: { book: Rulebook; initial: PlanFile; onClose
             {tab === "cities" && <CitiesPanel />}
             {tab === "research" && <ResearchPanel />}
             {tab === "policies" && <PoliciesPanel />}
+            {tab === "religion" && <ReligionPanel />}
+            {tab === "people" && <PeoplePanel />}
+            {tab === "trade" && <TradePanel />}
+            {tab === "rivals" && <RivalsPanel />}
             {tab === "units" && <UnitsPanel />}
             {tab === "checklist" && <ChecklistPanel />}
             {tab === "compare" && <ComparePanel />}

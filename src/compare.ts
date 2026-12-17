@@ -1,6 +1,6 @@
-import type { PlanFile } from "./plan.ts";
+import { newForeignCity, type PlanFile } from "./plan.ts";
 import type { Save } from "./save/index.ts";
-import type { Snapshot } from "./sim/types.ts";
+import type { ForeignCity, Snapshot } from "./sim/types.ts";
 import type { World } from "./sim/world.ts";
 
 /** Turn each milestone is reached, in the order it happens. */
@@ -18,6 +18,13 @@ export function milestones(w: World, snaps: readonly Snapshot[]): Map<string, nu
     }
     for (const tech of state.techs) reach(w.book.name("Technologies", tech), state.turn);
     for (const policy of state.policies) reach(`Policy: ${w.book.name("Policies", policy)}`, state.turn);
+    const { religion } = state;
+    if (religion.pantheon) reach("Pantheon", state.turn);
+    if (religion.founded) reach("Religion founded", state.turn);
+    if (religion.enhanced) reach("Religion enhanced", state.turn);
+    if (state.goldenAges > 0) reach("First golden age", state.turn);
+    for (const n of [1, 2, 4, 6, 8]) if (state.routes.length >= n) reach(`${n} trade route${n > 1 ? "s" : ""}`, state.turn);
+    for (const city of state.cities) if (state.foreign[city.id]) reach(`${city.name} captured`, state.turn);
     const people = state.cities.reduce((sum, c) => sum + c.population, 0);
     for (const n of [5, 10, 20, 30, 40]) if (people >= n) reach(`${n} citizens`, state.turn);
   }
@@ -63,6 +70,18 @@ export function checkAgainstSave(w: World, snaps: readonly Snapshot[], save: Sav
 /** Adds what you have explored since the plan was made. */
 export function mergeExplored(file: PlanFile, save: Save): PlanFile {
   const tiles = file.map.tiles.map((tile, i) => (save.map.tiles[i]!.explored && !tile.explored ? { ...tile, explored: true } : tile));
-  return { ...file, map: { ...file.map, tiles } };
+  return { ...file, map: { ...file.map, tiles }, plan: { ...file.plan, foreign: [...file.plan.foreign, ...foundCities(file, save)] } };
+}
+
+// The first 22 players in a save are civilizations, the rest are city-states and barbarians.
+const CITY_STATES_FROM = 22;
+
+/** Other players' cities you have discovered since. Their size and wealth are not read, so those stay typical values. */
+function foundCities(file: PlanFile, save: Save): ForeignCity[] {
+  const { foreign, sites } = file.plan;
+  const known = new Set([...foreign, ...sites].map((c) => `${c.x},${c.y}`));
+  return save.map.tiles
+    .filter((t) => t.explored && t.city && t.city.owner !== 0 && !known.has(`${t.x},${t.y}`))
+    .map((t, n) => ({ ...newForeignCity(t, foreign.length + n), kind: t.city!.owner >= CITY_STATES_FROM ? "state" as const : "civ" as const }));
 }
 

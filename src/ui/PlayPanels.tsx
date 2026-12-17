@@ -40,9 +40,13 @@ export function ChecklistPanel() {
       <details className="limits">
         <summary>What this version does not simulate</summary>
         <p>
-          Roads and city connections, trade routes, religion, great people and specialists, city-states, ruins, barbarians, ships and
-          embarking, combat, and how many units fit on a tile. Use “Something happened” below for gold, culture, science or
-          technologies you get from those.
+          What other players do: their units in the field, wonders and beliefs they take first, diplomacy, friendship with city-states, spies and
+          the World Congress. Also barbarians, ruins, tourism, theming bonuses, archaeology, aircraft, unit upgrades, and cities that build Wealth
+          or Research. Use “Something happened” below for gold, culture, faith, science or technologies you get from those.
+        </p>
+        <p>
+          Luck is replaced by what is typical: battles deal average damage, and a Great Prophet appears on the turn by which it is more likely than not.
+          Cities you capture choose their own buildings, courthouse first.
         </p>
         {trait.length > 0 && <p>From your civilization’s ability: {trait.join(", ")}.</p>}
         {w.book.rules.corrections.some((c) => String(c.type) === "UNIT_SETTLER") && <p>The Settler’s cost is missing from the game’s files; the planner uses 106 before game speed.</p>}
@@ -97,6 +101,7 @@ function HappeningForm() {
           <option value="gold">gold</option>
           <option value="culture">culture</option>
           <option value="science">science</option>
+          <option value="faith">faith</option>
           <option value="tech">a technology</option>
         </select>
         {kind === "tech" && (
@@ -129,7 +134,7 @@ export function ComparePanel() {
   const { w, file, snaps, update, setTurn } = useEditor();
   const [plans, setPlans] = useState<StoredPlan[]>([]);
   const [other, setOther] = useState("");
-  const [checks, setChecks] = useState<{ turn: number; rows: Check[]; explored: number } | null>(null);
+  const [checks, setChecks] = useState<{ turn: number; rows: Check[]; explored: number; found: number } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
     listPlans().then((all) => setPlans(all.filter((p) => p.id !== file.id)), () => setProblem("Could not read your saved plans."));
@@ -156,7 +161,7 @@ export function ComparePanel() {
       const rows = checkAgainstSave(w, snaps, save);
       const merged = mergeExplored(file, save);
       const count = (tiles: { explored: boolean }[]) => tiles.filter((t) => t.explored).length;
-      setChecks({ turn: save.header.turn, rows, explored: count(merged.map.tiles) - count(file.map.tiles) });
+      setChecks({ turn: save.header.turn, rows, explored: count(merged.map.tiles) - count(file.map.tiles), found: merged.plan.foreign.length - file.plan.foreign.length });
       update(merged);
       setTurn(save.header.turn);
     } catch (e) {
@@ -168,7 +173,7 @@ export function ComparePanel() {
     <>
       {problem && <p className="error">{problem}</p>}
       <h3>Check against your game</h3>
-      <p className="muted">Choose a newer save of the same game. Tiles you have explored since are added to the map.</p>
+      <p className="muted">Choose a newer save of the same game. Tiles you have explored and cities you have found since are added to the plan.</p>
       <label className="file">
         Choose a save… <input type="file" accept=".Civ5Save" onChange={(e) => { const f = e.target.files?.[0]; if (f) void sync(f); e.target.value = ""; }} />
       </label>
@@ -182,7 +187,7 @@ export function ComparePanel() {
               ))}
             </tbody>
           </table>
-          <p className="muted">{checks.explored} newly explored tiles added.</p>
+          <p className="muted">{checks.explored} newly explored tiles and {checks.found} cities of other players added. Enter what you know about those cities under Rivals.</p>
         </>
       )}
       <h3>Compare with another plan</h3>

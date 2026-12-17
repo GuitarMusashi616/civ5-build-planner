@@ -27,6 +27,10 @@ export function Timeline() {
         <span>Science {signed(report.sciencePerTurn)}</span>
         <span title="Culture towards the next policy">Culture {state.culture}/{report.policyCost} ({signed(report.culturePerTurn)})</span>
         <span className={report.happiness < 0 ? "error" : ""}>Happiness {report.happiness}</span>
+        {(state.faith > 0 || report.faithPerTurn > 0) && (
+          <span title={report.faithGoal === null ? "Faith" : "Faith towards the next pantheon or Great Prophet"}>Faith {Math.floor(state.faith)}{report.faithGoal === null ? "" : `/${report.faithGoal}`} ({signed(report.faithPerTurn)})</span>
+        )}
+        {report.tradeSlots > 0 && <span title="Running / possible">Trade routes {report.tradeRoutes.length}/{report.tradeSlots}</span>}
         {Object.entries(report.resources).map(([type, { have, used }]) => (
           <span key={type} title="Used / connected">{w.book.name("Resources", type)} {used}/{have}</span>
         ))}
