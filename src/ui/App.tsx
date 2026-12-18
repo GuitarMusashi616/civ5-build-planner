@@ -60,6 +60,9 @@ function Setup({ onReady }: { onReady: (book: Rulebook) => void }) {
   );
 }
 
+/** Shipped with the page so anyone can start planning without the game files. */
+const DEFAULT_SAVE = "Rome_Start";
+
 interface SaveEntry {
   key: string;
   name: string;
@@ -70,9 +73,17 @@ function Home({ book, onOpen }: { book: Rulebook; onOpen: (file: PlanFile) => vo
   const [plans, setPlans] = useState<StoredPlan[]>([]);
   const [saves, setSaves] = useState<SaveEntry[]>([]);
   const [save, setSave] = useState<{ name: string; save: Save } | null>(null);
+  const [preset, setPreset] = useState<Save | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
   useEffect(() => {
+    fetch(`${import.meta.env.BASE_URL}${DEFAULT_SAVE}.Civ5Save`)
+      .then((r) => {
+        if (!r.ok) throw new Error(`The built-in map could not be loaded (${r.status}).`);
+        return r.arrayBuffer();
+      })
+      .then((bytes) => setPreset(parseSave(new Uint8Array(bytes), mapTypeNames(book.rules))))
+      .catch((e) => setProblem(message(e)));
     listPlans().then(setPlans, (e) => setProblem(`Could not read saved plans: ${message(e)}`));
     if (!import.meta.env.DEV) return; // Only the local server can list your saves.
     fetch("/api/saves")
@@ -144,10 +155,15 @@ function Home({ book, onOpen }: { book: Rulebook; onOpen: (file: PlanFile) => vo
               </ul>
             </section>
           )}
+          {preset ? (
+            <NewPlan key={DEFAULT_SAVE} book={book} name={`New plan on the ${DEFAULT_SAVE.replace("_", " ")} map`} save={preset} onOpen={onOpen} />
+          ) : (
+            <p>Loading the built-in map…</p>
+          )}
           <section>
-            <h2>New plan from a save</h2>
+            <h2>Or use your own map</h2>
             <p>
-              Start a game, then choose the autosave from turn 0 (named “AutoSave_Initial”). Files stay on this computer.
+              Start a game in Civ 5, then choose its autosave from turn 0 (named “AutoSave_Initial”). Files stay on this computer.
             </p>
             <label className="file">
               Choose a save or plan file… <input type="file" accept=".Civ5Save,.json" onChange={(e) => pick(e.target.files)} />
@@ -182,7 +198,7 @@ function Home({ book, onOpen }: { book: Rulebook; onOpen: (file: PlanFile) => vo
   );
 }
 
-function NewPlan(props: { book: Rulebook; name: string; save: Save; onOpen: (file: PlanFile) => void; onCancel: () => void }) {
+function NewPlan(props: { book: Rulebook; name: string; save: Save; onOpen: (file: PlanFile) => void; onCancel?: () => void }) {
   const { book, save } = props;
   const { header } = save;
   const [civ, setCiv] = useState(header.civilization);
@@ -239,7 +255,7 @@ function NewPlan(props: { book: Rulebook; name: string; save: Save; onOpen: (fil
       <div className="row">
         <button className="primary" onClick={() => create(false)}>Start empty</button>
         <button onClick={() => create(true)}>Start from an example rush</button>
-        <button className="quiet" onClick={props.onCancel}>Back</button>
+        {props.onCancel && <button className="quiet" onClick={props.onCancel}>Back</button>}
       </div>
     </section>
   );

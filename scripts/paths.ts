@@ -32,4 +32,4 @@ export function requireUserDir(): string {
   return dir;
 }
 
-export const RULES_FILE = join(import.meta.dirname, "../data/rules.json");
+export const RULES_FILE = join(import.meta.dirname, "../public/rules.json");

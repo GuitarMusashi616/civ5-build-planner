@@ -15,14 +15,11 @@ source code and database. [PLAN.md](PLAN.md) lists what was checked and what is 
 
 ## Use it
 
-You need Civ 5 with Brave New World, started at least once.
+Open the page and start planning. It comes with the game rules and a Rome start map built in, so there is
+nothing to load. Pick any civilization to play on that map.
 
-1. Open the page. The first time, it asks for `Civ5DebugDatabase.db` and `Localization-Merged.db`.
-   Both are in `Documents/My Games/Sid Meier's Civilization 5/cache`. Pick them together.
-2. Start a game in Civ 5, then pick its `AutoSave_Initial_0000` save in the planner.
-3. Plan. Your plans stay in your browser; Export saves one as a file.
-
-Your files are read in the browser and never uploaded. This project contains no game data.
+To plan on your own map, start a game in Civ 5, then choose its `AutoSave_Initial_0000` save on the page.
+Your plans stay in your browser; Export saves one as a file.
 
 ## Run it yourself
 
@@ -30,7 +27,7 @@ Needs Node 24 or newer.
 
 ```sh
 npm install
-npm run extract-rules   # reads your Civ 5 install into data/rules.json
+npm run extract-rules   # reads your Civ 5 install into public/rules.json
 npm run dev             # opens the planner at http://localhost:5175
 ```
 

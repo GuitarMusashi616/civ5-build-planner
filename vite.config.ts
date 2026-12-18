@@ -44,8 +44,5 @@ const key = (path: string) => path.split(/[\\/]Saves[\\/]/).at(-1)!.replaceAll(/
 export default defineConfig(({ command }) => ({
   base: command === "build" ? "./" : "/",
   plugins: [react(), localSaves()],
-  // data/rules.json is made by `npm run extract-rules` and served as /rules.json.
-  // It holds the game's own data, so it must never end up in a build.
-  publicDir: command === "build" ? false : "data",
   server: { port: 5175, strictPort: true },
 }));

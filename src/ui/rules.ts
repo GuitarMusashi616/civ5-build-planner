@@ -6,12 +6,10 @@ import { storedRules, storeRules } from "./store.ts";
 export const DATABASE = "Civ5DebugDatabase.db";
 export const TEXTS = "Localization-Merged.db";
 
-/** Rules read earlier in this browser, or the local file that `npm run extract-rules` makes. Null when there are none. */
+/** The rules shipped with the page (public/rules.json), else rules read earlier in this browser. Null when there are none. */
 export async function loadRules(): Promise<Rulebook | null> {
-  if (import.meta.env.DEV) {
-    const response = await fetch("/rules.json");
-    if (response.ok && response.headers.get("Content-Type")?.includes("json")) return new Rulebook(check((await response.json()) as Rules));
-  }
+  const response = await fetch(`${import.meta.env.BASE_URL}rules.json`).catch(() => null);
+  if (response?.ok && response.headers.get("Content-Type")?.includes("json")) return new Rulebook(check((await response.json()) as Rules));
   const rules = await storedRules();
   return rules && rules.format === RULES_FORMAT ? new Rulebook(rules) : null;
 }
