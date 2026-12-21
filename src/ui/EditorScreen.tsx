@@ -12,7 +12,7 @@ import { PeoplePanel } from "./PeoplePanel.tsx";
 import { PoliciesPanel, ResearchPanel } from "./ProgressPanels.tsx";
 import { ReligionPanel } from "./ReligionPanel.tsx";
 import { RivalsPanel } from "./RivalsPanel.tsx";
-import { download, savePlan } from "./store.ts";
+import { download, savePlan, sharedChange } from "./store.ts";
 import { TilePanel } from "./TilePanel.tsx";
 import { Timeline } from "./Timeline.tsx";
 import { TradePanel } from "./TradePanel.tsx";
@@ -54,6 +54,24 @@ export function EditorScreen(props: { book: Rulebook; initial: PlanFile; onClose
     }, 400);
     return () => clearTimeout(timer);
   }, [file]);
+
+  // Another program (the MCP server, for an AI) may change this plan in the plans folder. Take its version.
+  const [outside, setOutside] = useState<string | null>(null);
+  const latest = useRef(file);
+  latest.current = file;
+  useEffect(() => {
+    const timer = setInterval(() => {
+      sharedChange(initial.id).then((theirs) => {
+        const mine = latest.current;
+        if (!theirs || (JSON.stringify(theirs.plan) === JSON.stringify(mine.plan) && theirs.name === mine.name && theirs.turns === mine.turns)) return;
+        past.current = [...past.current.slice(-99), mine.plan];
+        future.current = [];
+        setFile({ ...mine, plan: theirs.plan, name: theirs.name, turns: theirs.turns });
+        setOutside(new Date().toLocaleTimeString());
+      }, () => undefined);
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [initial.id]);
 
   const edit = useCallback(
     (change: (draft: Plan) => void) => {
@@ -112,6 +130,7 @@ export function EditorScreen(props: { book: Rulebook; initial: PlanFile; onClose
           <span className={storage === "failed" ? "error" : "muted"}>
             {storage === "failed" ? "Not saved! Export the plan to keep it." : storage === "saving" ? "Saving…" : "Saved"}
           </span>
+          {outside && <span className="notice" title="Undo goes back to your version">Updated from the plans folder at {outside}</span>}
           <span className="grow" />
           <button onClick={undo} disabled={past.current.length === 0}>Undo</button>
           <button onClick={redo} disabled={future.current.length === 0}>Redo</button>

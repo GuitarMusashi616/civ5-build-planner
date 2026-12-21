@@ -1,5 +1,6 @@
 node_modules/
 dist/
+plans/
 
 *.Civ5Save
 !public/Rome_Start.Civ5Save

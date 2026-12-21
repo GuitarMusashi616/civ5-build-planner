@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "civ5-planner": { "command": "node", "args": ["src/mcp/server.ts"] }
+  }
+}

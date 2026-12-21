@@ -1,4 +1,5 @@
 import { SaveFormatError } from "./errors.ts";
+import { readPlayers } from "./players.ts";
 import { Reader } from "./reader.ts";
 
 export interface SaveHeader {
@@ -13,6 +14,8 @@ export interface SaveHeader {
   mapScript: string;
   dlc: string[];
   mods: string[];
+  /** Civilization (or MINOR_CIV_... for city-states) in each player slot. Missing in plans made before it was read. */
+  players?: string[];
 }
 
 function readPackages(reader: Reader): string[] {
@@ -53,5 +56,7 @@ export function readHeader(file: Uint8Array): { header: SaveHeader; end: number 
     dlc: readPackages(reader),
     mods: readPackages(reader),
   };
+  const players = readPlayers(file, reader.offset);
+  if (players.length > 0) header.players = players;
   return { header, end: reader.offset };
 }

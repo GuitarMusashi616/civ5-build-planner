@@ -100,7 +100,11 @@ function act(g: Game, unit: Unit, cls: string, order: PersonOrder): string | nul
       finishBuild(w, s, tile, build);
       if (build === "BUILD_CITADEL") {
         const owner = s.owners[tile] ?? s.owners[w.grid.neighbors(tile).find((n) => s.owners[n] !== undefined)!]!;
-        for (const i of w.grid.within(tile, num(w.book.get("Improvements", "IMPROVEMENT_CITADEL"), "CultureBombRadius"))) s.owners[i] ??= owner;
+        for (const i of w.grid.within(tile, num(w.book.get("Improvements", "IMPROVEMENT_CITADEL"), "CultureBombRadius"))) {
+          // A citadel takes the tiles around it, even from other players.
+          s.owners[i] ??= owner;
+          delete s.foreignOwners[i];
+        }
       }
       g.note("do", `${name}: build ${buildName(w, build)} at ${g.at(tile)}`, { tile });
       break;

@@ -6,6 +6,7 @@ import { readMap, type GameMap } from "./map.ts";
 export { SaveFormatError } from "./errors.ts";
 export { buildTypeNames, typeHash, type TypeNames } from "./hash.ts";
 export type { SaveHeader } from "./header.ts";
+export { BARBARIANS, CITY_STATES_FROM } from "./players.ts";
 export type { EntityRef, GameMap, PlotType, Tile } from "./map.ts";
 
 /** In single-player saves the human always has slot 0. */
