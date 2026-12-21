@@ -84,6 +84,10 @@ export interface ForeignCity {
   garrison: string | null;
   /** Follows a religion that is not yours. */
   otherReligion: boolean;
+  /** A rival's capital placed from the save: its player slot and its civilization or city-state type. */
+  rival?: { player: number; civ: string };
+  /** Grows by itself from turn 0, with food from its best tiles and borders from its palace. `population` is its size at founding. */
+  grows?: boolean;
 }
 
 export interface TradeOrder {
@@ -227,6 +231,10 @@ export interface ForeignState {
   captured: boolean;
   /** Your religion has already been paid for converting it. */
   converted: boolean;
+  /** Food and culture stored by a city that grows by itself. */
+  food100: number;
+  cultureStored: number;
+  cultureLevel: number;
 }
 
 export interface ReligionState {
@@ -271,8 +279,10 @@ export interface State {
   goldenAgePoints: number;
   cities: City[];
   units: Unit[];
-  /** Tile index → city that owns it. */
+  /** Tile index → your city that owns it. */
   owners: Record<number, string>;
+  /** Tile index → other player's city that owns it. You cannot settle or claim these tiles. */
+  foreignOwners: Record<number, string>;
   tiles: Record<number, TileChange>;
   /** Tiles the save had not explored that the plan's units and cities have seen since, in the order seen. */
   seen: number[];

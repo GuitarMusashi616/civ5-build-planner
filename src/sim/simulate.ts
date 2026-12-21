@@ -14,6 +14,7 @@ import { goldenAgeLength, peopleRates, peopleThreshold } from "./people.ts";
 import { faithPrice, followers, founderBenefits, majority, newCity, noFaiths, noReligion, pantheonCost, peopleBorn, prophetCost, prophetsCome, spreadPressure } from "./religion.ts";
 import { connections, routeUpkeep } from "./roads.ts";
 import { CULTURE, FAITH, GOLD, noYield, num, pct, PRODUCTION, SCIENCE, str } from "./rulebook.ts";
+import { claimFounding, growRivals } from "./rivals.ts";
 import { impassable } from "./tiles.ts";
 import { tradeSlots } from "./trade.ts";
 import type { City, Plan, QueueItem, Report, Site, Snapshot, State, Unit } from "./types.ts";
@@ -28,9 +29,9 @@ export function initialState(w: World, plan?: Plan): State {
   for (const f of plan?.foreign ?? []) {
     const faiths = { ...noFaiths(), none: f.population * perCitizen };
     if (f.otherReligion) faiths.other = f.population * w.book.define("RELIGION_INITIAL_FOUNDING_CITY_PRESSURE");
-    foreign[f.id] = { kind: f.kind, population: f.population, faiths, damage: 0, captured: false, converted: false };
+    foreign[f.id] = { kind: f.kind, population: f.population, faiths, damage: 0, captured: false, converted: false, food100: 0, cultureStored: 0, cultureLevel: 0 };
   }
-  return {
+  const state: State = {
     turn: 0,
     techs: w.book.rows("Civilization_FreeTechs", "CivilizationType", civ).map((row) => String(row.TechType)),
     techProgress100: {},
@@ -51,6 +52,7 @@ export function initialState(w: World, plan?: Plan): State {
     owners: {},
     seen: [],
     sighted: [],
+    foreignOwners: {},
     tiles: {},
     mapVersion: 0,
     faith: 0,
@@ -70,6 +72,8 @@ export function initialState(w: World, plan?: Plan): State {
     freePeople: 0,
     freePeopleTaken: 0,
   };
+  for (const f of plan?.foreign ?? []) claimFounding(w, state, f);
+  return state;
 }
 
 /** Plays the plan from turn 0 and returns one snapshot per turn. */
@@ -219,6 +223,8 @@ class Run {
   private foundingProblem(tile: number): string | null {
     const { w, s, plan } = this;
     if (w.grid.tile(tile).plot === "water" || impassable(w, tile)) return "cities need passable land";
+    const claimed = s.foreignOwners[tile];
+    if (claimed !== undefined) return `the tile belongs to ${plan.foreign.find((f) => f.id === claimed)?.name ?? "another player"}`;
     const others = plan.foreign.map((f) => ({ name: f.name, tile: w.grid.index(f.x, f.y) }));
     const near = [...s.cities, ...others].find((c) => w.grid.distance(c.tile, tile) <= w.book.define("MIN_CITY_RANGE"));
     if (near) return `too close to ${near.name} (needs 3 tiles in between)`;
@@ -246,7 +252,7 @@ class Run {
     s.cities.push(city);
     s.mapVersion++;
     g.countCities();
-    for (const i of w.grid.within(tile, 1)) s.owners[i] ??= city.id;
+    for (const i of w.grid.within(tile, 1)) if (s.foreignOwners[i] === undefined) s.owners[i] ??= city.id;
     // Founding removes whatever grew on the tile.
     (s.tiles[tile] ??= {}).cleared = true;
     g.note("do", `Found ${site.name} at ${g.at(tile)}`, { tile, city: site.id });
@@ -562,6 +568,7 @@ class Run {
     s.scienceLog.push(Math.trunc(report.sciencePerTurn));
     this.study(report);
     s.faith += report.faithPerTurn;
+    for (const text of growRivals(w, s, plan.foreign)) g.later(text);
     spreadPressure(w, s, plan.foreign);
     if (s.religion.founded) for (const id of [...s.cities.map((c) => c.id), ...Object.keys(s.foreign)]) reward(g, id);
     awaitProphet(g);

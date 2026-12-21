@@ -6,7 +6,7 @@ import type { Rulebook } from "../sim/rulebook.ts";
 import { createWorld } from "../sim/world.ts";
 import { EditorScreen } from "./EditorScreen.tsx";
 import { DATABASE, loadRules, readRules, TEXTS } from "./rules.ts";
-import { deletePlan, listPlans, openPlan, savePlan, type StoredPlan } from "./store.ts";
+import { deletePlan, listPlans, listShared, openPlan, openShared, savePlan, type SharedPlan, type StoredPlan } from "./store.ts";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -71,6 +71,7 @@ interface SaveEntry {
 
 function Home({ book, onOpen }: { book: Rulebook; onOpen: (file: PlanFile) => void }) {
   const [plans, setPlans] = useState<StoredPlan[]>([]);
+  const [shared, setShared] = useState<SharedPlan[]>([]);
   const [saves, setSaves] = useState<SaveEntry[]>([]);
   const [save, setSave] = useState<{ name: string; save: Save } | null>(null);
   const [preset, setPreset] = useState<Save | null>(null);
@@ -85,6 +86,7 @@ function Home({ book, onOpen }: { book: Rulebook; onOpen: (file: PlanFile) => vo
       .then((bytes) => setPreset(parseSave(new Uint8Array(bytes), mapTypeNames(book.rules))))
       .catch((e) => setProblem(message(e)));
     listPlans().then(setPlans, (e) => setProblem(`Could not read saved plans: ${message(e)}`));
+    listShared().then(setShared, () => setShared([]));
     if (!import.meta.env.DEV) return; // Only the local server can list your saves.
     fetch("/api/saves")
       .then((r) => (r.headers.get("Content-Type")?.includes("json") ? r.json() : []))
@@ -149,6 +151,22 @@ function Home({ book, onOpen }: { book: Rulebook; onOpen: (file: PlanFile) => vo
                       }}
                     >
                       ✕
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {shared.some((p) => !plans.some((x) => x.id === p.id)) && (
+            <section>
+              <h2>Plans folder</h2>
+              <p className="muted">Shared with the MCP server, so an AI can read and write these. Open one here and its changes show up as the AI makes them.</p>
+              <ul className="cards">
+                {shared.filter((p) => !plans.some((x) => x.id === p.id)).map((p) => (
+                  <li key={p.id}>
+                    <button className="card" onClick={() => openShared(p.id).then(onOpen, (e) => setProblem(`${p.name}: ${message(e)}`))}>
+                      <strong>{p.name}</strong>
+                      <span>{new Date(p.modified).toLocaleString()}</span>
                     </button>
                   </li>
                 ))}

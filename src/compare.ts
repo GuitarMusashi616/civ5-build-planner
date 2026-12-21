@@ -85,3 +85,21 @@ function foundCities(file: PlanFile, save: Save): ForeignCity[] {
     .map((t, n) => ({ ...newForeignCity(t, foreign.length + n), kind: t.city!.owner >= CITY_STATES_FROM ? "state" as const : "civ" as const }));
 }
 
+/** When each technology, policy, queue item and city first appears. */
+export function indexSnapshots(snaps: readonly Snapshot[]) {
+  const learned = new Map<string, number>();
+  const made = new Map<string, number[]>();
+  const founded = new Map<string, number>();
+  for (const { state } of snaps) {
+    for (const type of [...state.techs, ...state.policies]) if (!learned.has(type)) learned.set(type, state.turn);
+    for (const city of state.cities) {
+      if (!founded.has(city.id)) founded.set(city.id, state.turn);
+      for (const [item, count] of Object.entries(city.made)) {
+        const turns = made.get(item) ?? [];
+        while (turns.length < count) turns.push(state.turn);
+        made.set(item, turns);
+      }
+    }
+  }
+  return { learned, made, founded };
+}

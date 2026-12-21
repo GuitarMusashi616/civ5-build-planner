@@ -166,6 +166,7 @@ function draw(g: CanvasRenderingContext2D, box: { width: number; height: number 
     g.fill();
     if (r > 10) g.stroke();
   }
+  const hidden = fog;
   const label = (text: string, x: number, y: number, size: number, color: string) => {
     g.font = `600 ${size}px system-ui, sans-serif`;
     g.lineWidth = Math.max(2, size / 5);
@@ -256,6 +257,29 @@ function draw(g: CanvasRenderingContext2D, box: { width: number; height: number 
       edge(g, x, y, r * 0.95, side);
     }
     g.stroke();
+  }
+
+  // Other players' land, also where you have not explored, so you know where not to settle.
+  const kindOf = new Map(plan.foreign.map((f) => [f.id, f.kind]));
+  for (const { i, x, y } of [...hidden, ...shown]) {
+    const owner = state.foreignOwners[i];
+    if (owner === undefined) continue;
+    const color = kindOf.get(owner) === "state" ? "#9fb3c8" : "#e0525f";
+    hexPath(g, x, y, r);
+    g.fillStyle = color + (seen(w, i) ? "26" : "40");
+    g.fill();
+    g.strokeStyle = color;
+    g.lineWidth = Math.max(1.5, r / 12);
+    g.setLineDash([5, 4]);
+    g.beginPath();
+    for (const n of grid.neighbors(i)) {
+      if (state.foreignOwners[n] === owner) continue;
+      const [nx, ny] = place(n);
+      const side = Math.round(((Math.atan2(ny - y, nx - x) + Math.PI / 3) / (Math.PI / 3) + 6) % 6) % 6;
+      edge(g, x, y, r * 0.95, side);
+    }
+    g.stroke();
+    g.setLineDash([]);
   }
 
   // Roads join the centres of neighbouring tiles. Cities count as road.

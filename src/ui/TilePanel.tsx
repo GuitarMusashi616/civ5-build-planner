@@ -80,6 +80,7 @@ export function TilePanel({ tile }: { tile: number }) {
         {change?.improvement ? ` · ${w.book.name("Improvements", change.improvement)}` : ""}
         {w.grid.onRiver(tile) ? " · river" : ""}
         {w.grid.distance(tile, w.start) > 0 ? ` · ${w.grid.distance(tile, w.start)} tiles from your start` : ""}
+        {state.foreignOwners[tile] !== undefined ? ` · land of ${plan.foreign.find((f) => f.id === state.foreignOwners[tile])?.name ?? "another player"} on turn ${state.turn}` : ""}
       </div>
       {units.length > 0 && (
         <div className="row">

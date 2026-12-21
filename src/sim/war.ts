@@ -36,6 +36,12 @@ export function moveArmy(g: Game): void {
   const assault = plan.assault;
   const target = assault && plan.foreign.find((f) => f.id === assault.city);
   s.atWar = target !== undefined && target !== null && s.turn >= assault!.turn && !s.foreign[target.id]!.captured;
+  if (plan.army && s.turn === plan.army.leave && troops.length > 0) {
+    const counts = new Map<string, number>();
+    for (const unit of troops) counts.set(g.unitName(unit), (counts.get(g.unitName(unit)) ?? 0) + 1);
+    const army = [...counts].map(([name, n]) => `${n} ${name}`).join(", ");
+    g.note("do", `The army sets off for ${g.at(w.grid.index(plan.army.x, plan.army.y))}: ${army}`, { tile: w.grid.index(plan.army.x, plan.army.y) });
+  }
   if (s.atWar) attackCity(g, target!, troops);
   else if (plan.army && s.turn >= plan.army.leave) gather(g, w.grid.index(plan.army.x, plan.army.y), troops);
 }
@@ -284,7 +290,13 @@ function capture(g: Game, target: ForeignCity, unit: Unit): void {
   s.atWar = false;
   s.cities.push(city);
   g.countCities();
-  for (const i of grid.within(tile, 1)) s.owners[i] ??= city.id;
+  // The city's land comes with it.
+  for (const [key, owner] of Object.entries(s.foreignOwners)) {
+    if (owner !== target.id) continue;
+    s.owners[Number(key)] ??= city.id;
+    delete s.foreignOwners[Number(key)];
+  }
+  for (const i of grid.within(tile, 1)) if (s.foreignOwners[i] === undefined) s.owners[i] ??= city.id;
   s.mapVersion++;
   unit.tile = tile;
   unit.path = [];

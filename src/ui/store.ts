@@ -38,8 +38,52 @@ export interface StoredPlan {
 export const listPlans = async (): Promise<StoredPlan[]> =>
   (await run<StoredPlan[]>("readonly", (s) => s.getAll())).sort((a, b) => b.modified - a.modified);
 
-export const savePlan = (file: PlanFile): Promise<IDBValidKey> =>
-  run("readwrite", (s) => s.put({ id: file.id, name: file.name, modified: Date.now(), text: JSON.stringify(file) } satisfies StoredPlan));
+export const savePlan = (file: PlanFile): Promise<IDBValidKey> => {
+  const text = JSON.stringify(file);
+  void shareFile(file.id, text);
+  return run("readwrite", (s) => s.put({ id: file.id, name: file.name, modified: Date.now(), text } satisfies StoredPlan));
+};
+
+// ---- The plans folder, shared with the MCP server. Only the local server (npm run dev) has it. ----
+
+export interface SharedPlan {
+  id: string;
+  name: string;
+  modified: number;
+}
+
+/** Time of our last write to each shared plan, so our own writes do not count as someone else's change. */
+const written = new Map<string, number>();
+
+async function shareFile(id: string, text: string): Promise<void> {
+  if (!import.meta.env.DEV) return;
+  const response = await fetch(`/api/plans/${encodeURIComponent(id)}`, { method: "PUT", body: text }).catch(() => null);
+  if (response?.ok) written.set(id, ((await response.json()) as { modified: number }).modified);
+}
+
+export async function listShared(): Promise<SharedPlan[]> {
+  if (!import.meta.env.DEV) return [];
+  const response = await fetch("/api/plans").catch(() => null);
+  if (!response?.ok || !response.headers.get("Content-Type")?.includes("json")) return [];
+  return ((await response.json()) as SharedPlan[]).sort((a, b) => b.modified - a.modified);
+}
+
+export async function openShared(id: string): Promise<PlanFile> {
+  const response = await fetch(`/api/plans/${encodeURIComponent(id)}`);
+  if (!response.ok) throw new Error("The plan could not be read from the plans folder.");
+  const modified = Number(response.headers.get("X-Modified"));
+  if (modified) written.set(id, modified);
+  return readPlanFile(await response.text());
+}
+
+/** The plan as the AI (or anyone) left it in the plans folder, if it changed since we last wrote or read it. */
+export async function sharedChange(id: string): Promise<PlanFile | null> {
+  if (!import.meta.env.DEV) return null;
+  const response = await fetch(`/api/plans/${encodeURIComponent(id)}`, { method: "HEAD" }).catch(() => null);
+  const modified = Number(response?.headers.get("X-Modified"));
+  if (!response?.ok || !modified || modified <= (written.get(id) ?? 0)) return null;
+  return openShared(id);
+}
 
 export const deletePlan = (id: string): Promise<undefined> => run("readwrite", (s) => s.delete(id));
 
