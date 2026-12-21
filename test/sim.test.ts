@@ -6,6 +6,7 @@ import { findPath, mover, roomFor } from "../src/sim/movement.ts";
 import { num } from "../src/sim/rulebook.ts";
 import { initialState, nextStep, policyChain, simulate } from "../src/sim/simulate.ts";
 import { tileYield } from "../src/sim/tiles.ts";
+import { inSight } from "../src/sim/vision.ts";
 import type { World } from "../src/sim/world.ts";
 import { item, ready, withQueue, world } from "./world.ts";
 
@@ -106,6 +107,15 @@ describe.skipIf(!ready)("playing a plan", () => {
     expect(snaps[at]!.report.resources.RESOURCE_IRON).toEqual({ have: 6, used: 1 });
   });
 
+  it("waits for the Classical Era before opening Patronage", () => {
+    const w = world();
+    const plan = withQueue(w, item("BUILDING_MONUMENT"));
+    plan.policies = ["POLICY_PATRONAGE", "POLICY_TRADITION"];
+    const snaps = simulate(w, plan, 60);
+    expect(snaps.at(-1)!.state.policies).not.toContain("POLICY_PATRONAGE");
+    expect(snaps.flatMap((s) => s.events).some((e) => e.text === "Patronage is postponed: needs the Classical Era")).toBe(true);
+  });
+
   it("gives the free settler from Collective Rule to the next site", () => {
     const w = world();
     const plan = withQueue(w, item("BUILDING_MONUMENT"));
@@ -137,6 +147,32 @@ describe.skipIf(!ready)("playing a plan", () => {
     const after = simulate(w, later, 40);
     expect(after.slice(0, 25).map((s) => s.state)).toEqual(before.slice(0, 25).map((s) => s.state));
     expect(after[25]!.state.gold100).toBe(before[25]!.state.gold100 + 5000);
+  });
+});
+
+describe.skipIf(!ready)("exploring", () => {
+  it("reveals unexplored tiles as units move and keeps them revealed", () => {
+    const dark: Record<string, { explored: boolean }> = {};
+    for (let y = 0; y < 20; y++) for (let x = 0; x < 20; x++) if (Math.abs(x - 10) > 2 || Math.abs(y - 10) > 2) dark[`${x},${y}`] = { explored: false };
+    const w = world(dark);
+    const plan = emptyPlan(w);
+    plan.unitOrders["start:1"] = { kind: "move", x: 17, y: 10, leave: 0 };
+    const snaps = simulate(w, plan, 12);
+    const far = w.grid.index(18, 10);
+    expect(snaps[0]!.state.seen).not.toContain(far);
+    expect(snaps.at(-1)!.state.seen).toContain(far);
+    // Nothing seen is forgotten from one turn to the next.
+    for (let t = 1; t < snaps.length; t++) expect(snaps[t]!.state.seen.slice(0, snaps[t - 1]!.state.seen.length)).toEqual(snaps[t - 1]!.state.seen);
+    expect(snaps.at(-1)!.state.seen.every((i) => !w.grid.tile(i).explored)).toBe(true);
+  });
+
+  it("does not see past forest from flat land", () => {
+    const w = world({ "11,10": { feature: "FEATURE_FOREST" } });
+    const s = initialState(w);
+    const from = w.grid.index(10, 10);
+    expect(w.grid.tile(w.grid.index(11, 10)).feature).toBe("FEATURE_FOREST");
+    expect(inSight(w, s, from, 2)).not.toContain(w.grid.index(12, 10));
+    expect(inSight(w, s, from, 2)).toContain(w.grid.index(10, 12));
   });
 });
 

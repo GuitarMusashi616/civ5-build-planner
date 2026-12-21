@@ -17,6 +17,7 @@ import { CULTURE, FAITH, GOLD, noYield, num, pct, PRODUCTION, SCIENCE, str } fro
 import { impassable } from "./tiles.ts";
 import { tradeSlots } from "./trade.ts";
 import type { City, Plan, QueueItem, Report, Site, Snapshot, State, Unit } from "./types.ts";
+import { lookAround } from "./vision.ts";
 import { moveArmy, rest } from "./war.ts";
 import type { World } from "./world.ts";
 
@@ -48,6 +49,8 @@ export function initialState(w: World, plan?: Plan): State {
     cities: [],
     units: [],
     owners: {},
+    seen: [],
+    sighted: [],
     tiles: {},
     mapVersion: 0,
     faith: 0,
@@ -158,6 +161,7 @@ class Run {
     // Units cannot move on the turn you buy them.
     this.purchases();
     g.spreadOut();
+    lookAround(w, s);
 
     const happy = happiness(w, s, this.plan.foreign);
     for (const city of s.cities) assignCitizens(w, s, city, g.site(city.id), happy);

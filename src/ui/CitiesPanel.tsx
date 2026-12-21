@@ -1,3 +1,4 @@
+import { Info } from "./InfoCard.tsx";
 import { useMemo, useState } from "react";
 import { newId } from "../plan.ts";
 import { notSimulated } from "../sim/coverage.ts";
@@ -83,7 +84,7 @@ export function CitiesPanel() {
           return (
             <li key={item.id} className={active ? "active" : turns.length > 0 && !item.repeat && turns[0]! <= snap.state.turn ? "finished" : ""}>
               <span className="what">
-                {name(item)}
+                {name(item)} <Info table={item.kind === "unit" ? "Units" : "Buildings"} type={item.type} />
                 {item.buy && <small>bought with gold</small>}
                 {item.faith && <small>bought with faith</small>}
               </span>
@@ -220,12 +221,13 @@ function AddMenu({ onAdd }: { onAdd: (kind: "unit" | "building", type: string, f
             <h4>{group}</h4>
             <ul className="menu">
               {entries.map((e) => (
-                <li key={e.type + e.faith}>
+                <li key={e.type + e.faith} className="withinfo">
                   <button className={e.ready ? "" : "locked"} onClick={() => onAdd(e.kind, e.type, e.faith)} title={e.gold ? `${e.gold} gold to buy` : undefined}>
                     <span>{e.name}</span>
                     <small>{e.status}</small>
                     <small>{e.faith ? (e.cost ? `${e.cost} faith` : "") : `${e.cost} production`}</small>
                   </button>
+                  <Info table={e.kind === "unit" ? "Units" : "Buildings"} type={e.type} />
                   {e.missing.length > 0 && <small className="gap">Not simulated: {e.missing.join(", ")}</small>}
                 </li>
               ))}

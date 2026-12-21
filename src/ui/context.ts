@@ -3,6 +3,7 @@ import type { Tab } from "./EditorScreen.tsx";
 import type { PlanFile } from "../plan.ts";
 import type { Plan, Snapshot } from "../sim/types.ts";
 import type { World } from "../sim/world.ts";
+import type { InfoRef } from "./describe.ts";
 
 export interface Editor {
   w: World;
@@ -22,8 +23,16 @@ export interface Editor {
   site: string;
   selectSite: (id: string) => void;
   openTab: (tab: Tab) => void;
+  /** Entries opened in the details card, last one shown. */
+  info: InfoRef[];
+  /** Opens an entry's details (null closes the card). `follow` keeps the previous one for Back. */
+  showInfo: (ref: InfoRef | null, follow?: boolean) => void;
+  backInfo: () => void;
   /** First turn each technology or policy is owned. */
   learned: Map<string, number>;
+  /** Show only what the plan's units and cities have seen so far, not what the save had explored. */
+  fog: boolean;
+  setFog: (fog: boolean) => void;
   /** Turns on which copies of a queue item appear. */
   made: Map<string, number[]>;
   founded: Map<string, number>;

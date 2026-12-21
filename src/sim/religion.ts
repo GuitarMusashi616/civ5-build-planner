@@ -174,7 +174,7 @@ export function faithPrice(w: World, s: State, city: City, kind: "unit" | "build
   return speed(cost);
 }
 
-const PEOPLE_BRANCH: Record<string, string> = {
+export const PEOPLE_BRANCH: Record<string, string> = {
   UNITCLASS_WRITER: "POLICY_BRANCH_AESTHETICS",
   UNITCLASS_ARTIST: "POLICY_BRANCH_AESTHETICS",
   UNITCLASS_MUSICIAN: "POLICY_BRANCH_AESTHETICS",

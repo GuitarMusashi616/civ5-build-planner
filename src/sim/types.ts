@@ -274,6 +274,10 @@ export interface State {
   /** Tile index → city that owns it. */
   owners: Record<number, string>;
   tiles: Record<number, TileChange>;
+  /** Tiles the save had not explored that the plan's units and cities have seen since, in the order seen. */
+  seen: number[];
+  /** Every tile the plan's units and cities have seen, explored in the save or not, in the order seen. */
+  sighted: number[];
   /** Goes up whenever moving around may have become faster or slower. */
   mapVersion: number;
   faith: number;

@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { describeTile, newForeignCity, newId, newSite } from "../plan.ts";
 import { USES } from "../sim/greatpeople.ts";
 import { impassable, tileYield } from "../sim/tiles.ts";
+import { seenBy, sightedBy } from "../sim/vision.ts";
 import { buildBlocker, buildName, buildsFor } from "../sim/workers.ts";
 import { useEditor } from "./context.ts";
 import { personName } from "./PeoplePanel.tsx";
@@ -11,7 +12,7 @@ const YIELD_NAMES = ["food", "production", "gold", "science", "culture", "faith"
 
 /** What is on a tile, and everything you can plan there. */
 export function TilePanel({ tile }: { tile: number }) {
-  const { w, plan, edit, snap, turn, selectTile, selectSite, openTab, unit: unitId, selectUnit, site: siteId } = useEditor();
+  const { w, plan, edit, snap, turn, selectTile, selectSite, openTab, unit: unitId, selectUnit, site: siteId, fog } = useEditor();
   const label = useUnitLabel();
   const foreign = plan.foreign.find((f) => w.grid.index(f.x, f.y) === tile);
   const { state } = snap;
@@ -27,6 +28,7 @@ export function TilePanel({ tile }: { tile: number }) {
   const site = plan.sites.find((s) => s.id === siteId);
   const inReach = site && !here && w.grid.distance(w.grid.index(site.x, site.y), tile) <= 3;
   const key = `${x},${y}`;
+  const seen = (fog ? sightedBy : seenBy)(state)(w, tile);
 
   const jobs = useMemo(() => {
     const worker = w.units.get(land ? "UNITCLASS_WORKER" : "UNITCLASS_WORKBOAT");
@@ -47,6 +49,24 @@ export function TilePanel({ tile }: { tile: number }) {
       return build && !buildBlocker(w, later, tile, build) ? [{ cls, build }] : [];
     });
   }, [w, state, tile, land]);
+
+  if (!seen) {
+    return (
+      <div className="tile">
+        <div className="row">
+          <strong>({x}, {y})</strong> <span className="grow">Unexplored by turn {turn}</span>
+          <button className="quiet" aria-label="Close" onClick={() => selectTile(null)}>✕</button>
+        </div>
+        <div className="row">
+          {unit ? (
+            <button onClick={() => edit((p) => { p.unitOrders[unit.id] = { kind: "move", x, y, leave: turn }; })}>Send {label(unit)} here to explore (turn {turn})</button>
+          ) : (
+            <span className="muted">Choose a unit on the map, then pick this tile to send it exploring. What it sees is revealed as it goes.</span>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="tile">

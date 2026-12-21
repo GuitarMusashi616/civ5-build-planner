@@ -4,7 +4,7 @@ import { useEditor } from "./context.ts";
 const signed = (n: number) => `${n < 0 ? "−" : "+"}${Math.abs(Math.round(n * 10) / 10)}`;
 
 export function Timeline() {
-  const { w, file, snap, snaps, turn, setTurn, update } = useEditor();
+  const { w, file, snap, snaps, turn, setTurn, update, fog, setFog } = useEditor();
   const [playing, setPlaying] = useState(false);
   const { state, report } = snap;
   useEffect(() => {
@@ -39,6 +39,9 @@ export function Timeline() {
       </div>
       <div className="scrub">
         <button onClick={() => { if (!playing && turn >= file.turns) setTurn(0); setPlaying(!playing); }}>{playing ? "Pause" : "Play"}</button>
+        <label className="fog" title="Hide the map except what your units and cities have seen so far">
+          <input type="checkbox" checked={fog} onChange={(e) => setFog(e.target.checked)} /> Fog of war
+        </label>
         <button aria-label="Previous turn" onClick={() => setTurn(turn - 1)}>‹</button>
         <div className="track">
           <input type="range" aria-label="Turn" min={0} max={file.turns} value={turn} onChange={(e) => setTurn(Number(e.target.value))} />

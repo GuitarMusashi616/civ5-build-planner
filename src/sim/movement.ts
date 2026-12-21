@@ -1,5 +1,6 @@
 import { num, str } from "./rulebook.ts";
 import { feature, impassable } from "./tiles.ts";
+import { look } from "./vision.ts";
 import type { State, Unit } from "./types.ts";
 import type { World } from "./world.ts";
 
@@ -227,6 +228,7 @@ export function walk(w: World, s: State, m: Mover, unit: Unit): number {
     left = Math.max(0, left - cost);
     unit.tile = next;
     unit.path.shift();
+    look(w, s, unit);
     if (roomFor(w, s, unit, next)) safe = { tile: next, path: [...unit.path], left };
   }
   if (unit.tile !== safe.tile) {

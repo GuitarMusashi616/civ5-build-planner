@@ -1,3 +1,4 @@
+import { Info } from "./InfoCard.tsx";
 import { useState } from "react";
 import { isMilitary } from "../sim/empire.ts";
 import type { Unit } from "../sim/types.ts";
@@ -135,7 +136,7 @@ function Promotions() {
       </div>
       <ol className="queue">
         {list.map((p, n) => (
-          <Row key={p} name={book.name("UnitPromotions", p)} what={<span title={book.help("UnitPromotions", p)}>{book.name("UnitPromotions", p)}</span>} index={n} count={list.length}
+          <Row key={p} name={book.name("UnitPromotions", p)} what={<span>{book.name("UnitPromotions", p)} <Info table="UnitPromotions" type={p} /></span>} index={n} count={list.length}
             onMove={(by) => edit((d) => move(d.promotions[kind]!, n, by))} onRemove={() => edit((d) => { d.promotions[kind]!.splice(n, 1); })} />
         ))}
       </ol>

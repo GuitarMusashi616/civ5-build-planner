@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { newId, type PlanFile } from "../plan.ts";
 import type { Rulebook } from "../sim/rulebook.ts";
 import { simulate } from "../sim/simulate.ts";
@@ -7,6 +7,8 @@ import { createWorld } from "../sim/world.ts";
 import { CitiesPanel } from "./CitiesPanel.tsx";
 import { ChecklistPanel, ComparePanel } from "./PlayPanels.tsx";
 import { EditorContext, indexSnapshots, type Editor } from "./context.ts";
+import { InfoCard } from "./InfoCard.tsx";
+import type { InfoRef } from "./describe.ts";
 import { MapView } from "./MapView.tsx";
 import { PeoplePanel } from "./PeoplePanel.tsx";
 import { PoliciesPanel, ResearchPanel } from "./ProgressPanels.tsx";
@@ -24,6 +26,65 @@ const TABS = {
 };
 export type Tab = keyof typeof TABS;
 
+const WIDTH_KEY = "civ5-planner:side-width";
+const FOG_KEY = "civ5-planner:fog-of-war";
+const MIN_SIDE = 320;
+/** Keep room for the map beside the panel. */
+const maxSide = () => Math.max(MIN_SIDE, window.innerWidth - 360);
+const clampSide = (width: number) => Math.round(Math.min(maxSide(), Math.max(MIN_SIDE, width)));
+
+function initialSide(): number {
+  try {
+    const stored = Number(localStorage.getItem(WIDTH_KEY));
+    if (stored > 0) return clampSide(stored);
+  } catch {
+    // Storage can be unavailable; the default is fine.
+  }
+  return clampSide(Math.min(620, window.innerWidth * 0.42));
+}
+
+/** The panel's left edge, which drags to make the panel wider or narrower. Arrow keys work too. */
+function Resizer({ width, setWidth, dragging, onDrag }: { width: number; setWidth: (w: number) => void; dragging: boolean; onDrag: (on: boolean) => void }) {
+  const start = useRef<{ x: number; width: number } | null>(null);
+  return (
+    <button
+      type="button"
+      className={dragging ? "resizer dragging" : "resizer"}
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize the side panel"
+      aria-valuenow={width}
+      aria-valuemin={MIN_SIDE}
+      aria-valuemax={maxSide()}
+      title="Drag to resize. Double-click to reset."
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        start.current = { x: e.clientX, width };
+        onDrag(true);
+      }}
+      onPointerMove={(e) => {
+        if (start.current) setWidth(clampSide(start.current.width + start.current.x - e.clientX));
+      }}
+      onPointerUp={() => {
+        start.current = null;
+        onDrag(false);
+      }}
+      onPointerCancel={() => {
+        start.current = null;
+        onDrag(false);
+      }}
+      onDoubleClick={() => setWidth(clampSide(Math.min(620, window.innerWidth * 0.42)))}
+      onKeyDown={(e) => {
+        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+          e.preventDefault();
+          e.stopPropagation();
+          setWidth(clampSide(width + (e.key === "ArrowLeft" ? 40 : -40)));
+        }
+      }}
+    />
+  );
+}
+
 export function EditorScreen(props: { book: Rulebook; initial: PlanFile; onClose: () => void; onOpen: (file: PlanFile) => void }) {
   const { book, initial } = props;
   const [file, setFile] = useState(initial);
@@ -32,7 +93,37 @@ export function EditorScreen(props: { book: Rulebook; initial: PlanFile; onClose
   const [tile, selectTile] = useState<number | null>(null);
   const [unit, selectUnit] = useState<string | null>(null);
   const [site, selectSite] = useState(initial.plan.sites[0]?.id ?? "");
+  const [info, setInfo] = useState<InfoRef[]>([]);
   const [storage, setStorage] = useState<"saved" | "saving" | "failed">("saved");
+  const [sideWidth, setSideWidth] = useState(initialSide);
+  const [resizing, setResizing] = useState(false);
+  const [fog, setFogRaw] = useState(() => {
+    try {
+      return localStorage.getItem(FOG_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const setFog = useCallback((on: boolean) => {
+    setFogRaw(on);
+    try {
+      localStorage.setItem(FOG_KEY, on ? "1" : "0");
+    } catch {
+      // Not remembered this time.
+    }
+  }, []);
+  useEffect(() => {
+    try {
+      localStorage.setItem(WIDTH_KEY, String(sideWidth));
+    } catch {
+      // Not remembered this time.
+    }
+  }, [sideWidth]);
+  useEffect(() => {
+    const fit = () => setSideWidth((width) => clampSide(width));
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, []);
   const past = useRef<Plan[]>([]);
   const future = useRef<Plan[]>([]);
   const { plan, turns } = file;
@@ -80,7 +171,7 @@ export function EditorScreen(props: { book: Rulebook; initial: PlanFile; onClose
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
       if (e.key === "ArrowLeft") setTurn(turn - 1);
       else if (e.key === "ArrowRight") setTurn(turn + 1);
-      else if (e.key === "Escape") selectTile(null);
+      else if (e.key === "Escape") { if (info.length > 0) setInfo([]); else selectTile(null); }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") (e.shiftKey ? redo : undo)();
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") redo();
       else return;
@@ -88,7 +179,7 @@ export function EditorScreen(props: { book: Rulebook; initial: PlanFile; onClose
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [turn, setTurn, undo, redo]);
+  }, [turn, setTurn, undo, redo, info.length]);
 
   const editor: Editor = {
     w, file, plan, snaps, snap: snaps[Math.min(turn, snaps.length - 1)]!, turn, setTurn, edit, update: setFile,
@@ -98,13 +189,17 @@ export function EditorScreen(props: { book: Rulebook; initial: PlanFile; onClose
       setTab("cities");
     },
     openTab: setTab,
+    info,
+    showInfo: (ref, follow) => setInfo((list) => (ref ? (follow ? [...list, ref].slice(-20) : [ref]) : [])),
+    backInfo: () => setInfo((list) => list.slice(0, -1)),
+    fog, setFog,
     ...index,
   };
   const warnings = snaps.reduce((sum, s) => sum + s.events.filter((e) => e.kind === "warning").length, 0);
 
   return (
     <EditorContext value={editor}>
-      <div className="editor">
+      <div className={resizing ? "editor resizing" : "editor"} style={{ "--side-width": `${sideWidth}px` } as CSSProperties}>
         <header className="top">
           <button className="quiet" onClick={() => { void savePlan(file).then(props.onClose, () => setStorage("failed")); }}>← Plans</button>
           <input className="name" aria-label="Plan name" value={file.name} onChange={(e) => setFile({ ...file, name: e.target.value })} />
@@ -128,11 +223,14 @@ export function EditorScreen(props: { book: Rulebook; initial: PlanFile; onClose
         <div className="stage">
           <MapView />
           {tile !== null && <TilePanel tile={tile} />}
+          <div id="stage-overlay" />
+          <InfoCard />
         </div>
         <aside className="side">
+          <Resizer width={sideWidth} setWidth={setSideWidth} dragging={resizing} onDrag={setResizing} />
           <nav className="tabs">
             {(Object.keys(TABS) as Tab[]).map((key) => (
-              <button key={key} aria-pressed={tab === key} onClick={() => setTab(key)}>
+              <button key={key} aria-pressed={tab === key} onClick={() => { setTab(key); setInfo([]); }}>
                 {TABS[key]}
                 {key === "checklist" && warnings > 0 && <em className="badge" title="Warnings">{warnings}</em>}
               </button>

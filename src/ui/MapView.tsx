@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { cityHitPoints } from "../sim/combat.ts";
 import { num } from "../sim/rulebook.ts";
 import { visibleResource } from "../sim/tiles.ts";
+import { seenBy, sightedBy } from "../sim/vision.ts";
 import { useEditor, type Editor } from "./context.ts";
 
 const SQRT3 = Math.sqrt(3);
@@ -112,7 +113,7 @@ export function MapView() {
       onPointerUp={(e) => {
         if (drag.current && !drag.current.moved) {
           const tile = pick(e);
-          editor.selectTile(tile !== null && editor.w.grid.tile(tile).explored ? tile : null);
+          editor.selectTile(tile);
         }
         drag.current = null;
       }}
@@ -150,9 +151,20 @@ function draw(g: CanvasRenderingContext2D, box: { width: number; height: number 
     return [(x - view.x) * r + box.width / 2, (y - view.y) * r + box.height / 2];
   };
   const shown: { i: number; x: number; y: number }[] = [];
+  const fog: typeof shown = [];
+  const seen = (e.fog ? sightedBy : seenBy)(state);
   for (let i = 0; i < grid.map.tiles.length; i++) {
     const [x, y] = place(i);
-    if (x > -r && y > -r && x < box.width + r && y < box.height + r && grid.tile(i).explored) shown.push({ i, x, y });
+    if (x > -r && y > -r && x < box.width + r && y < box.height + r) (seen(w, i) ? shown : fog).push({ i, x, y });
+  }
+  // Unexplored tiles stay dark, but can still be picked as a destination for a unit.
+  g.fillStyle = "#171d24";
+  g.strokeStyle = "#0c1015";
+  g.lineWidth = 1;
+  for (const { x, y } of fog) {
+    hexPath(g, x, y, r - 0.5);
+    g.fill();
+    if (r > 10) g.stroke();
   }
   const label = (text: string, x: number, y: number, size: number, color: string) => {
     g.font = `600 ${size}px system-ui, sans-serif`;

@@ -33,7 +33,7 @@ export const IGNORED: Record<Described, string[]> = {
     "ConvertsBarbarians", "FaithBuildingTourism", "SpyPressure", "InquisitorPressureRetention", "Belief_BuildingClassTourism",
   ],
   UnitPromotions: [
-    "InstaHeal", "VisibilityChange", "EnemyHealChange", "RangeAttackIgnoreLOS", "InterceptionCombatModifier", "AirSweepCombatModifier", "NumInterceptionChange",
+    "InstaHeal", "EnemyHealChange", "RangeAttackIgnoreLOS", "InterceptionCombatModifier", "AirSweepCombatModifier", "NumInterceptionChange",
     "InterceptionDefenseDamageModifier", "ExtraWithdrawal", "CityAttackPlunderModifier", "CargoChange", "FriendlyLandsAttackModifier", "InterceptChanceChange",
     "EvasionChange", "HoveringUnit", "CanMoveImpassable", "FlatMovementCost", "DropRange", "FreePillageMoves", "HPHealedIfDestroyEnemy", "ExperiencePercent",
     "NearbyEnemyCombatMod", "CapitalDefenseModifier", "GreatGeneralReceivesMovement", "GreatGeneralCombatModifier", "CaptureDefeatedEnemy", "TradeMissionInfluenceModifier",

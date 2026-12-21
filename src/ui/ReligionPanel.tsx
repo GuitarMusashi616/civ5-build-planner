@@ -1,3 +1,4 @@
+import { Info } from "./InfoCard.tsx";
 import { notSimulated } from "../sim/coverage.ts";
 import { beliefsFor, majority } from "../sim/religion.ts";
 import { num } from "../sim/rulebook.ts";
@@ -50,7 +51,7 @@ export function ReligionPanel() {
               options={beliefsFor(book, slot).filter((b) => b === belief || !chosen.has(b)).map((b) => [b, name(b)] as const).sort((a, b) => a[1].localeCompare(b[1]))}
               onChange={(b) => edit((p) => { if (b) p.religion.beliefs[slot] = b; else delete p.religion.beliefs[slot]; })}
             />
-            {belief && <p className="muted">{book.help("Beliefs", belief) || book.name("Beliefs", belief)}</p>}
+            {belief && <p className="muted">{book.help("Beliefs", belief) || book.name("Beliefs", belief)} <Info table="Beliefs" type={belief} /></p>}
             {missing.length > 0 && <small className="gap">Not simulated: {missing.join(", ")}</small>}
           </section>
         );
