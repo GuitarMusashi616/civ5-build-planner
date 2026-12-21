@@ -63,6 +63,11 @@ function Setup({ onReady }: { onReady: (book: Rulebook) => void }) {
 /** Shipped with the page so anyone can start planning without the game files. */
 const DEFAULT_SAVE = "Rome_Start";
 
+/** Plans shipped with the page (in public/examples) so anyone can see what a finished plan looks like. */
+const EXAMPLES = [
+  { file: "ai-rome", name: "AI Rome plan", about: "Written by an AI through the MCP tools, on the built-in Rome start map." },
+];
+
 interface SaveEntry {
   key: string;
   name: string;
@@ -123,6 +128,23 @@ function Home({ book, onOpen }: { book: Rulebook; onOpen: (file: PlanFile) => vo
         <NewPlan key={save.name} book={book} {...save} onOpen={onOpen} onCancel={() => setSave(null)} />
       ) : (
         <>
+          <section>
+            <h2>AI plans</h2>
+            <p className="muted">Open one to see what a finished plan looks like. Your changes are saved as your own copy.</p>
+            <ul className="cards">
+              {EXAMPLES.map((x) => (
+                <li key={x.file}>
+                  <button className="card" onClick={() => void read(`${x.file}.json`, fetch(`${import.meta.env.BASE_URL}examples/${x.file}.civ5plan.json`).then((r) => {
+                    if (!r.ok) throw new Error(`The plan could not be loaded (${r.status}).`);
+                    return r.arrayBuffer();
+                  }))}>
+                    <strong>{x.name}</strong>
+                    <span>{x.about}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
           {plans.length > 0 && (
             <section>
               <h2>Your plans</h2>
