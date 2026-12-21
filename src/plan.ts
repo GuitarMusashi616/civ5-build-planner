@@ -1,4 +1,4 @@
-import type { GameMap, SaveHeader } from "./save/index.ts";
+import { BARBARIANS, CITY_STATES_FROM, type GameMap, type SaveHeader } from "./save/index.ts";
 import { FOOD, num, PRODUCTION } from "./sim/rulebook.ts";
 import { findPath, mover } from "./sim/movement.ts";
 import { initialState } from "./sim/simulate.ts";
@@ -49,6 +49,59 @@ export function newForeignCity({ x, y }: { x: number; y: number }, count: number
   };
 }
 
+// The game numbers each player's first unit or city 8192: the settler at the start, then the capital.
+const FIRST_ID = 8192;
+
+/**
+ * Every other player's capital, placed where its settler starts as if founded on turn 0. In later saves,
+ * where the capital already stands. These grow by themselves so you can see how far their land reaches.
+ */
+export function rivalCapitals(w: World): ForeignCity[] {
+  const { book } = w;
+  const players = w.header.players ?? [];
+  const found = new Map<number, { x: number; y: number }>();
+  for (const tile of w.grid.map.tiles) {
+    if (tile.city && tile.city.owner !== 0 && tile.city.id === FIRST_ID) found.set(tile.city.owner, tile);
+  }
+  for (const tile of w.grid.map.tiles) {
+    for (const unit of tile.units) {
+      if (unit.owner !== 0 && unit.owner < BARBARIANS && unit.id === FIRST_ID && !found.has(unit.owner)) found.set(unit.owner, tile);
+    }
+  }
+  return [...found.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([player, { x, y }]) => {
+      const civ = players[player] ?? "";
+      const state = player >= CITY_STATES_FROM;
+      return {
+        ...newForeignCity({ x, y }, 0),
+        id: `rival${player}`,
+        name: rivalName(w, player, civ, state),
+        kind: state ? ("state" as const) : ("civ" as const),
+        population: 1,
+        gold: 3,
+        resources: 1,
+        techsAhead: 0,
+        techs: civ ? book.rows("Civilization_FreeTechs", "CivilizationType", civ).length : 1,
+        rival: { player, civ },
+        grows: true,
+      };
+    });
+}
+
+function rivalName(w: World, player: number, civ: string, state: boolean): string {
+  const { book } = w;
+  if (state) {
+    const name = civ.replace(/^MINOR_CIV_/, "");
+    return name ? name.toLowerCase().replace(/(^|_)(\w)/g, (_, gap: string, c: string) => (gap ? " " : "") + c.toUpperCase()) : `City-state ${player}`;
+  }
+  if (!civ) return `Rival capital ${player}`;
+  const capital = book.rows("Civilization_CityNames", "CivilizationType", civ)[0];
+  const city = capital && book.rules.text[String(capital.CityName)];
+  const nation = book.name("Civilizations", civ);
+  return city ? `${city} (${nation})` : `${nation} capital`;
+}
+
 export function emptyPlan(w: World): Plan {
   return {
     research: [],
@@ -60,6 +113,7 @@ export function emptyPlan(w: World): Plan {
     army: null,
     happenings: [],
     ...noExtras(),
+    foreign: rivalCapitals(w),
   };
 }
 
@@ -76,9 +130,12 @@ const noExtras = () => ({
   promotions: {},
 });
 
-/** Good city tiles near the start, best first, judged by the yields around them. */
-export function suggestSites(w: World, count: number, known: (tile: number) => boolean): number[] {
+/** Good city tiles near the start, best first, judged by the yields around them. Keeps clear of other players' land. */
+export function suggestSites(w: World, count: number, known: (tile: number) => boolean, foreign: readonly ForeignCity[] = []): number[] {
   const state = initialState(w);
+  const rivals = foreign.map((f) => w.grid.index(f.x, f.y));
+  // Their borders grow, so stay well away: inside four tiles of another capital the land is soon theirs.
+  const crowded = (i: number) => rivals.some((r) => w.grid.distance(r, i) <= 4);
   const settler = mover(w, state, String(w.units.get("UNITCLASS_SETTLER")!.Type));
   const score = (center: number) =>
     w.grid.within(center, 3).reduce((sum, i) => {
@@ -90,7 +147,7 @@ export function suggestSites(w: World, count: number, known: (tile: number) => b
     }, freshWater(w, center) ? 15 : 0);
   const candidates = w.grid
     .within(w.start, 10)
-    .filter((i) => known(i) && w.grid.tile(i).plot !== "water" && !impassable(w, i) && w.grid.distance(i, w.start) > 3 && findPath(w, state, settler, w.start, i))
+    .filter((i) => known(i) && w.grid.tile(i).plot !== "water" && !impassable(w, i) && w.grid.distance(i, w.start) > 3 && !crowded(i) && findPath(w, state, settler, w.start, i))
     .map((tile) => ({ tile, score: score(tile) - w.grid.distance(tile, w.start) * 4 }))
     .sort((a, b) => b.score - a.score);
   const chosen: number[] = [];
@@ -104,7 +161,7 @@ export function suggestSites(w: World, count: number, known: (tile: number) => b
 /** An example to start from: three cities (the third settler comes from Liberty), then swordsmen and catapults or whatever replaces them. */
 export function rushPlan(w: World, known: (tile: number) => boolean): Plan {
   const plan = emptyPlan(w);
-  for (const tile of suggestSites(w, 2, known)) plan.sites.push(newSite(w, plan.sites, tile));
+  for (const tile of suggestSites(w, 2, known, plan.foreign)) plan.sites.push(newSite(w, plan.sites, tile));
   const unit = (cls: string, repeat = false): QueueItem => ({
     id: newId("q"), kind: "unit", type: String(w.units.get(`UNITCLASS_${cls}`)!.Type), ...(repeat && { repeat }),
   });

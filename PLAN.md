@@ -122,8 +122,10 @@ against a real game: that is step 3.
 
 ### 3c. Known simplifications
 
-- **Rivals**: enemy units in the field, zone of control, barbarians and ruins are not simulated. Foreign
-  cities use typical numbers until you enter the real ones. Rivals are assumed not to take your wonders.
+- **Rivals**: enemy units in the field, zone of control, barbarians and ruins are not simulated. Each rival
+  capital and city-state is founded on turn 0 where its settler starts and grows by itself: it works its best
+  tiles, grows with the difficulty's AI growth discount, and claims land with the palace's 1 culture. It builds
+  nothing, so real rival borders grow faster. Other foreign cities use typical numbers until you enter the real ones. Rivals are assumed not to take your wonders.
 - **Battles** use average damage; the real game rolls within a range. A Great Prophet appears on the
   most likely turn.
 - **Left out**: tourism and theming, diplomacy and city-state friendship, espionage, World Congress,

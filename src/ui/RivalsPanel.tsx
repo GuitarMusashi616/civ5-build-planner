@@ -2,6 +2,7 @@ import { useState } from "react";
 import { cityHitPoints, cityStrength, fight, foreignFortress, type Fighter } from "../sim/combat.ts";
 import { wonderKind } from "../sim/empire.ts";
 import { freePromotions } from "../sim/movement.ts";
+import { rivalCapitals } from "../plan.ts";
 import { num } from "../sim/rulebook.ts";
 import type { Assault, ForeignCity } from "../sim/types.ts";
 import { useEditor } from "./context.ts";
@@ -18,10 +19,21 @@ export function RivalsPanel() {
   const relevant = book.table("Buildings").filter((r) => (num(r, "Defense") > 0 || num(r, "TradeRouteTargetBonus") > 0) && (r.Type === "BUILDING_PALACE" || !wonderKind(w, String(r.Type))) && book.get("BuildingClasses", String(r.BuildingClass)).DefaultBuilding === r.Type).sort((a, b) => num(a, "Defense") - num(b, "Defense"));
   const guards = [...w.book.table("Units")].filter((r) => num(r, "Combat") > 0 && r.Domain === "DOMAIN_LAND" && num(r, "Cost") > 0 && book.get("UnitClasses", String(r.Class)).DefaultUnit === r.Type);
   const captured = assault && snaps.find((s) => s.state.foreign[assault.city]?.captured)?.state.turn;
+  const missing = plan.foreign.some((f) => f.rival) ? [] : rivalCapitals(w).filter((r) => !plan.foreign.some((f) => f.x === r.x && f.y === r.y));
   return (
     <>
       <h3>Cities of other players</h3>
-      <p className="muted">The save from turn 0 does not show them. When you find one, click its tile on the map and add it. You can then trade with it, convert it or attack it.</p>
+      <p className="muted">
+        Every rival capital from the save is placed where its settler starts, as if founded on turn 0. They grow by themselves (food from their best tiles, borders from
+        the palace) but build nothing, so their real land will usually be larger. You cannot settle inside their borders or within 3 tiles of a city. Add other cities
+        you find by clicking their tile on the map.
+      </p>
+      {missing.length > 0 && (
+        <div className="row notice">
+          This plan was made before rival capitals were placed.{" "}
+          <button onClick={() => edit((p) => { p.foreign.push(...missing); })}>Place the {missing.length} rival capitals from the save</button>
+        </div>
+      )}
       {plan.foreign.map((f, n) => {
         const now = snap.state.foreign[f.id];
         const full = cityHitPoints(w, f.buildings);
@@ -29,7 +41,12 @@ export function RivalsPanel() {
         const target = assault?.city === f.id;
         return (
           <details key={f.id} className="rival" open={plan.foreign.length < 3 || target}>
-            <summary><strong>{f.name}</strong> <small>{f.kind === "state" ? "city-state" : "civilization"}, strength {Math.round(strength)}, {full - (now?.damage ?? 0)}/{full} hit points{now?.captured ? ", captured" : ""}</small></summary>
+            <summary>
+              <strong>{f.name}</strong>{" "}
+              <small>
+                {f.kind === "state" ? "city-state" : "civilization"}{f.rival ? " capital" : ""}, size {now?.population ?? f.population} on turn {snap.state.turn}, strength {Math.round(strength)}, {full - (now?.damage ?? 0)}/{full} hit points{now?.captured ? ", captured" : ""}
+              </small>
+            </summary>
             <div className="row">
               <input aria-label="Name" value={f.name} onChange={(e) => change(n, (x) => { x.name = e.target.value; })} />
               <button onClick={() => selectTile(w.grid.index(f.x, f.y))}>({f.x}, {f.y})</button>
@@ -42,7 +59,8 @@ export function RivalsPanel() {
             </div>
             <div className="grid">
               <label>Belongs to <Pick label="Kind" value={f.kind} options={[["civ", "a civilization"], ["state", "a city-state"]]} onChange={(v) => change(n, (x) => { x.kind = v as ForeignCity["kind"]; })} /></label>
-              <label>Citizens <Amount label="Citizens" min={1} value={f.population} onChange={(v) => change(n, (x) => { x.population = v; })} /></label>
+              <label>{f.grows ? "Citizens at founding" : "Citizens"} <Amount label="Citizens" min={1} value={f.population} onChange={(v) => change(n, (x) => { x.population = v; })} /></label>
+              <label title="Grows from its best tiles and claims land with its palace's culture">Grows by itself <input type="checkbox" checked={f.grows === true} onChange={(e) => change(n, (x) => { x.grows = e.target.checked; })} /></label>
               <label title="Shown when you plan a trade route there">Gold per turn of the city <Amount label="Gold per turn" value={f.gold} onChange={(v) => change(n, (x) => { x.gold = v; })} /></label>
               <label title="Luxury and strategic resources that only one of the two cities has">Different resources <Amount label="Different resources" max={30} value={f.resources} onChange={(v) => change(n, (x) => { x.resources = v; })} /></label>
               <label>Technologies they know and you do not <Amount label="Technologies ahead" max={80} value={f.techsAhead} onChange={(v) => change(n, (x) => { x.techsAhead = v; })} /></label>

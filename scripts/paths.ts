@@ -1,6 +1,6 @@
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 const DOCUMENTS = ["Documents", "OneDrive/Documents"];
 const GAME = "My Games/Sid Meier's Civilization 5";
@@ -33,3 +33,6 @@ export function requireUserDir(): string {
 }
 
 export const RULES_FILE = join(import.meta.dirname, "../public/rules.json");
+
+/** Plans shared between the MCP server and the local planner page. CIV5_PLANS_DIR overrides it. */
+export const PLANS_DIR = resolve(process.env.CIV5_PLANS_DIR ?? join(import.meta.dirname, "../plans"));

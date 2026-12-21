@@ -454,13 +454,21 @@ export function borderThreshold(w: World, s: State, city: City): number {
 
 /** The tile a city claims next. The game picks at random between equally good tiles; we take the nearest. */
 export function nextBorderTile(w: World, s: State, city: City): number | null {
+  return pickBorderTile(w, s, city);
+}
+
+/** Who owns a tile: one of your cities or another player's. */
+export const tileOwner = (s: State, i: number): string | undefined => s.owners[i] ?? s.foreignOwners[i];
+
+/** The tile any city claims next, yours or another player's. */
+export function pickBorderTile(w: World, s: State, city: { id: string; tile: number }): number | null {
   const { book, grid } = w;
   const range = book.define("MAXIMUM_ACQUIRE_PLOT_DISTANCE");
   const reach = influence(w, s, city.tile, range);
   let best: number | null = null;
   let lowest = Infinity;
   for (const i of grid.within(city.tile, range)) {
-    if (s.owners[i] !== undefined) continue;
+    if (tileOwner(s, i) !== undefined) continue;
     const tile = grid.tile(i);
     const distance = grid.distance(city.tile, i);
     let cost = (reach.get(i) ?? 99) * book.define("PLOT_INFLUENCE_DISTANCE_MULTIPLIER");
@@ -477,8 +485,8 @@ export function nextBorderTile(w: World, s: State, city: City): number | null {
     cost += book.define("PLOT_INFLUENCE_YIELD_POINT_COST") * tileYield(w, s, i).reduce((a, b) => a + b, 0);
     let touching = false;
     for (const n of grid.neighbors(i)) {
-      if (s.owners[n] === city.id) touching = true;
-      if (s.owners[n] !== undefined) continue;
+      if (tileOwner(s, n) === city.id) touching = true;
+      if (tileOwner(s, n) !== undefined) continue;
       const near = visibleResource(w, s, n);
       if (near && (grid.distance(city.tile, n) <= 3 || !bonus(near))) cost--;
       if (isWonder(w, n)) cost--;
